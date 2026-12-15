@@ -12,13 +12,37 @@
 <script src="https://celeritas7.github.io/Akatsuki/js/akatsuki-broadcast.js"></script>
 <script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}))</script>
 <style>body{margin:0;background:#EFE9E1}body:has([data-theme="plaza"]){background:#0B0906}
-[data-theme="plaza"]{--bg-page:#0B0906;--surface-app:#16130E;--surface-card:#221E17;--surface-thumb:#2A2620;--surface-thumb-line:#3A3528;--surface-lock:#16130E;--scrim:rgba(0,0,0,.65);--text-strong:#F5F1E8;--text-muted:#8C8574;--text-faint:#6E6757;--text-faint-warm:#5A5344;--text-on-accent:#191509;--border-soft:#2E2A22;--border-hairline:#262218;--accent:#F0B429;--accent-hover:#D89E1B;--accent-text:#F0B429;--accent-text-deep:#F5C95E;--accent-tint:#2A230F;--accent-hex:#F0B429;--accent-hover-hex:#D89E1B;--go:#2E8B5F;--go-text:#5FBF8A;--calm:#2E8B5F;--calm-bg:#101A14;--calm-text:#5FBF8A;--calm-text-deep:#8FD7AF;--calm-tint:#14231A;--calm-track:#1E2E24;--calm-faint:#3E5A4A;--track:#2A2620;--shadow-rest:0 2px 8px rgba(0,0,0,.4);--shadow-chip:0 2px 6px rgba(0,0,0,.35);--shadow-card:0 4px 16px rgba(0,0,0,.45);--shadow-panel:0 4px 14px rgba(0,0,0,.45);--shadow-phone:0 20px 50px rgba(0,0,0,.55);--shadow-accent-glow:0 4px 14px rgba(240,180,41,.35)}
+[data-theme="plaza"]{--bg-page:#0B0906;--surface-app:#16130E;--surface-card:#221E17;--surface-thumb:#2A2620;--surface-thumb-line:#3A3528;--surface-lock:#16130E;--scrim:rgba(0,0,0,.65);--text-strong:#F5F1E8;--text-muted:#A39C8A;--text-faint:#958E7C;--text-faint-warm:#958E7C;--text-on-accent:#191509;--border-soft:#2E2A22;--border-hairline:#262218;--accent:#F0B429;--accent-hover:#D89E1B;--accent-text:#F0B429;--accent-text-deep:#F5C95E;--accent-tint:#2A230F;--accent-hex:#F0B429;--accent-hover-hex:#D89E1B;--go:#2E8B5F;--go-text:#5FBF8A;--calm:#2E8B5F;--calm-bg:#101A14;--calm-text:#5FBF8A;--calm-text-deep:#8FD7AF;--calm-tint:#14231A;--calm-track:#1E2E24;--calm-faint:#3E5A4A;--track:#2A2620;--shadow-rest:0 2px 8px rgba(0,0,0,.4);--shadow-chip:0 2px 6px rgba(0,0,0,.35);--shadow-card:0 4px 16px rgba(0,0,0,.45);--shadow-panel:0 4px 14px rgba(0,0,0,.45);--shadow-phone:0 20px 50px rgba(0,0,0,.55);--shadow-accent-glow:0 4px 14px rgba(240,180,41,.35)}
 [data-theme="plaza"] a{color:#F0B429}[data-theme="plaza"] a:hover{color:#F5C95E}
 a{color:var(--accent-hex)}a:hover{color:var(--accent-hover-hex)}
 @keyframes gateLift{0%,20%{transform:rotate(0)}100%{transform:rotate(-58deg)}}
 @keyframes stampIn{0%{transform:scale(2.4) rotate(-14deg);opacity:0}60%{transform:scale(.95) rotate(-14deg);opacity:1}100%{transform:scale(1) rotate(-14deg);opacity:1}}
 @keyframes printDown{0%{clip-path:inset(0 0 100% 0);transform:translateY(-14px)}100%{clip-path:inset(0 0 0 0);transform:translateY(0)}}
-@keyframes blinkLed{0%,100%{opacity:1}50%{opacity:.35}}</style>
+@keyframes blinkLed{0%,100%{opacity:1}50%{opacity:.35}}
+/* Frame: full screen on phones, a card on tablets, wide two-column layout on desktop */
+.st-frame{width:100%;height:100vh;height:100dvh;margin:0;border-radius:0;box-shadow:none}
+@media (min-width:600px){.st-frame{width:min(100% - 48px,600px);height:min(920px,calc(100dvh - 48px));margin:24px auto;border-radius:32px;box-shadow:var(--shadow-phone)}}
+@media (min-width:1024px){.st-frame.st-app{width:min(100% - 48px,1200px)}}
+.st-home{display:flex;flex-direction:column;flex:1;min-height:0}
+.st-cards{display:flex;flex-direction:column;gap:18px}
+@media (min-width:1024px){
+  .st-home{display:grid;grid-template-columns:220px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .st-head{grid-column:2;grid-row:1}
+  .st-main{grid-column:2;grid-row:2}
+  .st-tabs{grid-column:1;grid-row:1 / span 2;flex-direction:column;justify-content:flex-start!important;gap:4px;padding:24px 14px!important;border-top:0!important;border-right:1px solid var(--border-hairline)}
+  .st-tabs>button{flex:0 0 auto!important;flex-direction:row!important;justify-content:flex-start!important;gap:12px!important;padding:8px 12px!important;border-radius:12px}
+  .st-tabs>button[aria-current="page"]{background:var(--accent-tint)!important}
+  .st-tabs>button>span:last-child{font-size:14px!important}
+  .st-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));align-items:start}
+  .st-toast{bottom:24px!important;left:244px!important}
+}
+/* Scroll areas scroll without showing a scrollbar */
+.st-scroll{scrollbar-width:none;-ms-overflow-style:none}
+.st-scroll::-webkit-scrollbar{display:none;width:0;height:0}
+/* Buttons start blank so each one's inline style decides its look */
+.st-frame button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;text-align:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.st-frame button:disabled{cursor:default}
+.st-frame button:focus-visible{outline:2px solid var(--accent-hex);outline-offset:2px}</style>
 </head><body>
 <div id="root"></div>
 <template id="__bundler_thumbnail"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" fill="#C4674A"></rect><text x="60" y="74" text-anchor="middle" font-family="sans-serif" font-size="40" font-weight="800" fill="#FAF6F0">ST</text></svg></template>
@@ -34,24 +58,26 @@ const THEMES = {
 };
 const STRIPE = 'repeating-linear-gradient(-45deg,#F0B429 0 14px,#22201B 14px 28px)';
 const EMOJIS = ['📁', '🍳', '📚', '🧠', '💪', '🎵', '🎬', '🎮', '✈️', '💰'];
-const todayKey = new Date().toISOString().slice(0, 10);
+// Days follow the phone's own clock, so the budget resets at local midnight (not 9 AM in Tokyo).
+const localKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+let todayKey = localKey(new Date());
 const vidFrom = u => { const m = String(u).match(/(?:youtu\.be\/|[?&]v=|shorts\/|embed\/|live\/)([\w-]{11})/); return m ? m[1] : null; };
 const listFrom = u => { const m = String(u).match(/[?&]list=([\w-]+)/); return m ? m[1] : null; };
 function loadStore() {
   try {
     const d = JSON.parse(localStorage.getItem(LS)) || {};
-    const u = (d.usage && d.usage.date === todayKey) ? d.usage : { date: todayKey, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0 };
-    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', ...u };
-  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0 }; }
+    const u = (d.usage && d.usage.date === todayKey) ? d.usage : { date: todayKey, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
+    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', ...u, intents: u.intents || [] };
+  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
 }
 const snapshot = st => ({
   queue: st.queue, essentials: st.essentials, channels: st.channels, playlists: st.playlists, folderIcons: st.folderIcons, apiKey: st.apiKey, theme: st.theme,
-  usage: { date: todayKey, usedSec: st.usedSec, videosWatched: st.videosWatched, extraSec: st.extraSec, extensionUsed: st.extensionUsed, breaksTaken: st.breaksTaken },
-  history: { ...st.history, [todayKey]: { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken } }
+  usage: { date: todayKey, usedSec: st.usedSec, videosWatched: st.videosWatched, extraSec: st.extraSec, extensionUsed: st.extensionUsed, breaksTaken: st.breaksTaken, intents: st.intents },
+  history: { ...st.history, [todayKey]: { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents } }
 });
 const hydrate = d => {
-  const u = (d.usage && d.usage.date === todayKey) ? d.usage : { usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0 };
-  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0 };
+  const u = (d.usage && d.usage.date === todayKey) ? d.usage : { usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
+  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0, intents: u.intents || [] };
 };
 const CFG = window.SCREENTOLL_CONFIG || {};
 const ROLES_TABLE = CFG.ROLES_TABLE || 'authentication_mode_user_roles';
@@ -59,7 +85,7 @@ const STATE_TABLE = CFG.STATE_TABLE || 'screen_toll_state';
 const cfgReady = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
 const redirectHere = () => location.href.split('#')[0].split('?')[0];
 function Shell({ children, theme }) {
-  return <div data-theme={theme} style={{ width: 390, height: 'min(844px, calc(100vh - 48px))', margin: '24px auto', background: 'var(--surface-app)', borderRadius: 32, boxShadow: 'var(--shadow-phone)', display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative', fontFamily: T.body }}>{children}</div>;
+  return <div data-theme={theme} className="st-frame" style={{ background: 'var(--surface-app)', display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative', fontFamily: T.body }}>{children}</div>;
 }
 function PlazaSign({ line1, line2 }) {
   return <div style={{ background: '#1E6B4F', border: '2px solid #F5F1E8', borderRadius: 10, padding: '9px 14px', color: '#fff', alignSelf: 'flex-start' }}>
@@ -69,7 +95,7 @@ function PlazaSign({ line1, line2 }) {
 }
 function LedBadge({ label, value, blink }) {
   return <div style={{ background: '#000', border: '1px solid #2E2A22', borderRadius: 10, padding: '8px 10px', textAlign: 'right', flexShrink: 0, lineHeight: 1.5 }}>
-    <div style={{ fontFamily: 'monospace', fontSize: 9, fontWeight: 700, color: '#8C8574', letterSpacing: '0.1em', whiteSpace: 'nowrap' }}>{label}</div>
+    <div style={{ fontFamily: 'monospace', fontSize: 10, fontWeight: 700, color: '#A39C8A', letterSpacing: '0.1em', whiteSpace: 'nowrap' }}>{label}</div>
     <div style={{ fontFamily: 'monospace', fontSize: 13, fontWeight: 800, color: '#F0B429', textShadow: '0 0 8px rgba(240,180,41,.6)', animation: blink ? 'blinkLed 1.6s infinite' : 'none', whiteSpace: 'nowrap' }}>{value}</div>
   </div>;
 }
@@ -137,9 +163,9 @@ function LoginScreen({ sb, theme }) {
       <LedBadge label="LANE STATUS" value="CLOSED" blink={true} />
     </div>
     <div style={{ fontSize: 13, fontWeight: 600, color: T.muted, lineHeight: 1.6 }}>Operators only. Sign in and your queue, VIP Lane and history follow you to any device.</div>
-    <div onClick={busy ? undefined : google} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, background: '#fff', color: '#1F1F1F', borderRadius: 'var(--r-field)', padding: '13px 18px', fontSize: 14, fontWeight: 800, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1, userSelect: 'none', boxShadow: 'var(--shadow-rest)' }}>
+    <button type="button" disabled={busy} onClick={google} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, minHeight: 48, background: '#fff', color: '#1F1F1F', borderRadius: 'var(--r-field)', padding: '13px 18px', fontSize: 15, fontWeight: 800, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1, userSelect: 'none', boxShadow: 'var(--shadow-rest)' }}>
       <GoogleMark />Continue with Google
-    </div>
+    </button>
     {pwMode && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <div style={{ flex: 1, height: 1, background: 'var(--border-soft)' }}></div>
@@ -149,11 +175,11 @@ function LoginScreen({ sb, theme }) {
       <TextField type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@email.com" />
       <TextField type="password" autoComplete={signUp ? 'new-password' : 'current-password'} value={pw} onChange={e => setPw(e.target.value)} onKeyDown={e => e.key === 'Enter' && go()} placeholder="Password" />
       <Button variant="go" shape="rounded" size="lg" disabled={busy} onClick={go}>{busy ? 'Checking…' : signUp ? 'Create my lane' : 'Lift the gate'}</Button>
-      <div onClick={() => { setSignUp(!signUp); setErr(''); setMsg(''); }} style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent-text)', cursor: 'pointer' }}>{signUp ? 'I already have a password' : 'Set up a password account'}</div>
+      <button type="button" onClick={() => { setSignUp(!signUp); setErr(''); setMsg(''); }} style={{ alignSelf: 'flex-start', minHeight: 44, fontSize: 13, fontWeight: 800, color: 'var(--accent-text)' }}>{signUp ? 'I already have a password' : 'Set up a password account'}</button>
     </div>}
     {err && <div style={{ fontSize: 12, fontWeight: 700, color: '#E06B4F', lineHeight: 1.5 }}>{err}</div>}
     {msg && <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--calm-text)', lineHeight: 1.5 }}>{msg}</div>}
-    {!pwMode && <div onClick={() => setPwMode(true)} style={{ fontSize: 12, fontWeight: 700, color: T.muted, cursor: 'pointer', whiteSpace: 'nowrap' }}>Use email and password instead</div>}
+    {!pwMode && <button type="button" onClick={() => setPwMode(true)} style={{ alignSelf: 'flex-start', minHeight: 44, fontSize: 13, fontWeight: 700, color: T.muted, whiteSpace: 'nowrap' }}>Use email and password instead</button>}
   </div></Shell>;
 }
 function App({ sb, session, access, onSignOut }) {
@@ -163,7 +189,7 @@ function App({ sb, session, access, onSignOut }) {
     intentOpen: false, pendingId: null, intentChip: null, intentText: '',
     essOpen: false, essPendingId: null, essReason: '',
     folderOpen: false, folderTarget: null, folderInput: '', openFolder: null, folderEmoji: '📁', openPlaylist: null, iconOpen: false, iconTarget: null, plOpen: false, plTarget: null, plInput: '',
-    curId: null, sessionSec: 0, breakLeft: 0, extReason: '', lockReason: 'count'
+    curId: null, curIntent: '', sessionSec: 0, breakLeft: 0, extReason: '', lockReason: 'count', undo: null
   }));
   const TH = THEMES[st.theme] || THEMES.plaza;
   const budgetSec = BUDGET_MIN * 60 + st.extraSec;
@@ -195,7 +221,28 @@ function App({ sb, session, access, onSignOut }) {
       const { error } = await sb.from(STATE_TABLE).upsert({ user_id: session.user.id, data: snapshot(st), updated_at: new Date().toISOString() });
       setSync(error ? 'error' : 'synced');
     }, 1200);
-  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st._pushNow]);
+  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st._pushNow]);
+  React.useEffect(() => {
+    // New day while the app is open: file yesterday in history and start a fresh budget.
+    const rollDay = () => {
+      const k = localKey(new Date());
+      if (k === todayKey) return;
+      const old = todayKey;
+      todayKey = k;
+      setSt(s => ({ ...s, history: { ...s.history, [old]: { min: Math.round(s.usedSec / 60), vids: s.videosWatched, breaks: s.breaksTaken, intents: s.intents } }, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], extReason: '', screen: s.screen === 'lock' ? 'home' : s.screen }));
+    };
+    const t = setInterval(rollDay, 30000);
+    const onVis = () => document.visibilityState === 'visible' && rollDay();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', rollDay);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('focus', rollDay); };
+  }, []);
+  React.useEffect(() => {
+    if (!st.undo) return;
+    const id = st.undo.id;
+    const t = setTimeout(() => setSt(s => s.undo && s.undo.id === id ? { ...s, undo: null } : s), 6000);
+    return () => clearTimeout(t);
+  }, [st.undo && st.undo.id]);
   React.useEffect(() => {
     const t = setInterval(() => setSt(s => {
       const bud = BUDGET_MIN * 60 + s.extraSec;
@@ -203,7 +250,7 @@ function App({ sb, session, access, onSignOut }) {
         const isEss = s.essentials.some(q => q.id === s.curId);
         if (isEss) return { ...s, sessionSec: s.sessionSec + 1 };
         const used = s.usedSec + 1;
-        if (used >= bud) return { ...s, usedSec: bud, curId: null, sessionSec: 0, screen: 'lock', lockReason: 'time' };
+        if (used >= bud) return { ...s, usedSec: bud, curId: null, curIntent: '', sessionSec: 0, screen: 'lock', lockReason: 'time' };
         return { ...s, usedSec: used, sessionSec: s.sessionSec + 1 };
       }
       if (s.screen === 'break') {
@@ -233,10 +280,14 @@ function App({ sb, session, access, onSignOut }) {
   const intentReady = !!(st.intentChip || st.intentText.trim());
   const fmt = sec => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
   const headerByTab = { today: TH.sign === 'plain' ? "Today's picks" : "Today's lane", essentials: '★ VIP Lane', channels: 'Your channels', stats: 'Your week', settings: 'Settings' };
-  const week = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); const k = d.toISOString().slice(0, 10); const h = k === todayKey ? { min: Math.round(st.usedSec / 60) } : st.history[k]; return { label: ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()], minutes: h ? h.min : 0, active: k === todayKey }; });
-  const weekVids = Object.entries(st.history).reduce((n, [k, h]) => n + (k === todayKey ? 0 : (h.vids || 0)), st.videosWatched);
-  const weekBreaks = Object.entries(st.history).reduce((n, [k, h]) => n + (k === todayKey ? 0 : (h.breaks || 0)), st.breaksTaken);
-  const daysUnder = Object.values(st.history).filter(h => h.min <= BUDGET_MIN).length;
+  const last7 = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); const k = localKey(d); return { d, k, h: k === todayKey ? { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents } : st.history[k] }; });
+  const week = last7.map(({ d, k, h }) => ({ label: ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()], minutes: h ? h.min : 0, active: k === todayKey }));
+  const weekDays = last7.map(x => x.h).filter(Boolean);
+  const weekVids = weekDays.reduce((n, h) => n + (h.vids || 0), 0);
+  const weekBreaks = weekDays.reduce((n, h) => n + (h.breaks || 0), 0);
+  const daysUnder = weekDays.filter(h => (h.min || 0) <= BUDGET_MIN).length;
+  const weekIntents = last7.slice().reverse().flatMap(x => (x.h && x.h.intents) || []);
+  const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
   const isLocked = st.videosWatched >= maxVideos || st.usedSec >= budgetSec;
   const addPlaylist = async pid => {
     if (!st.apiKey) { setSt(s => ({ ...s, addErr: 'Playlist links need a free YouTube API key — add yours in ⚙ Settings.' })); return; }
@@ -262,6 +313,15 @@ function App({ sb, session, access, onSignOut }) {
     addPlaylist(pid);
   };
   const toggleDl = (id, list) => setSt(s => ({ ...s, [list]: s[list].map(q => q.id === id ? { ...q, downloaded: !q.downloaded } : q) }));
+  const removeItem = (list, match, label, extra) => setSt(s => {
+    const i = s[list].findIndex(match); if (i < 0) return s;
+    return { ...s, ...(extra ? extra(s) : {}), [list]: s[list].filter((_, j) => j !== i), undo: { id: Date.now(), label, list, item: s[list][i], index: i } };
+  });
+  const undoRemove = () => setSt(s => {
+    const u = s.undo; if (!u) return s;
+    const arr = s[u.list].slice(); arr.splice(Math.min(u.index, arr.length), 0, u.item);
+    return { ...s, [u.list]: arr, undo: null };
+  });
   const addVideo = async () => {
     const raw = st.videoInput.trim(); const vid = vidFrom(raw); const pid = listFrom(raw);
     if (!vid && pid) return addPlaylist(pid);
@@ -292,11 +352,19 @@ function App({ sb, session, access, onSignOut }) {
   };
   const goWatch = id => { setSt(s => ({ ...s, intentOpen: false, screen: 'gate', curId: id, sessionSec: 0 })); setTimeout(() => setSt(s => s.screen === 'gate' ? { ...s, screen: 'watch' } : s), 1500); };
   const startEssential = id => TH.gate === 'none' ? setSt(s => ({ ...s, screen: 'watch', curId: id, sessionSec: 0 })) : goWatch(id);
-  const openGate = () => setSt(s => { const id = s.pendingId; if (TH.gate === 'none') return { ...s, intentOpen: false, screen: 'watch', curId: id, sessionSec: 0 }; setTimeout(() => setSt(x => x.screen === 'gate' ? { ...x, screen: 'watch' } : x), 1500); return { ...s, intentOpen: false, screen: 'gate', curId: id, sessionSec: 0 }; });
+  const openGate = () => setSt(s => {
+    const id = s.pendingId;
+    const intent = s.intentChip || s.intentText.trim();
+    const v = s.queue.find(q => q.id === id) || s.playlists.flatMap(p => p.items).find(q => q.id === id);
+    const rec = { curIntent: intent, intents: [...(s.intents || []), { t: intent, v: v ? v.title : '' }] };
+    if (TH.gate === 'none') return { ...s, ...rec, intentOpen: false, screen: 'watch', curId: id, sessionSec: 0 };
+    setTimeout(() => setSt(x => x.screen === 'gate' ? { ...x, screen: 'watch' } : x), 1500);
+    return { ...s, ...rec, intentOpen: false, screen: 'gate', curId: id, sessionSec: 0 };
+  });
   const finishWatch = countIt => setSt(s => {
-    if (curIsEss) return { ...s, curId: null, sessionSec: 0, screen: isLocked ? 'lock' : 'home' };
-    if (!countIt) return { ...s, curId: null, sessionSec: 0, screen: 'home' };
-    return { ...s, curId: null, sessionSec: 0, videosWatched: s.videosWatched + 1, breaksTaken: s.breaksTaken + 1, queue: s.queue.filter(q => q.id !== s.curId), screen: 'break', breakLeft: BREAK_MIN * 60, intentChip: null, intentText: '' };
+    if (curIsEss) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: isLocked ? 'lock' : 'home' };
+    if (!countIt) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home' };
+    return { ...s, curId: null, curIntent: '', sessionSec: 0, videosWatched: s.videosWatched + 1, breaksTaken: s.breaksTaken + 1, queue: s.queue.filter(q => q.id !== s.curId), screen: 'break', breakLeft: BREAK_MIN * 60, intentChip: null, intentText: '' };
   });
   const setFolder = f => setSt(s => ({ ...s, folderOpen: false, folderInput: '', folderIcons: f && !s.folderIcons[f] ? { ...s.folderIcons, [f]: s.folderEmoji } : s.folderIcons, openFolder: s.openFolder && !s.channels.some(c => c.folder === s.openFolder && c.url !== s.folderTarget) && f !== s.openFolder ? null : s.openFolder, channels: s.channels.map(c => c.url === s.folderTarget ? { ...c, folder: f || undefined } : c) }));
   const fIcon = f => st.folderIcons[f] || '📁';
@@ -307,19 +375,36 @@ function App({ sb, session, access, onSignOut }) {
   const renderChannel = c => <ChannelRow key={c.url} name={c.name} topic={c.topic} link={c.url}
     secondaryLabel={c.folder ? fIcon(c.folder) + ' ' + c.folder : '📁 Add to folder'}
     onSecondary={() => setSt(s => ({ ...s, folderOpen: true, folderTarget: c.url, folderInput: '' }))}
-    onRemove={() => setSt(s => ({ ...s, channels: s.channels.filter(x => x.url !== c.url) }))} />;
+    onRemove={() => removeItem('channels', x => x.url === c.url, 'Removed ' + c.name)} />;
   const Stripe = ({ h = 8, style }) => <div style={{ height: h, borderRadius: h / 2, background: STRIPE, ...style }}></div>;
+  const BackBtn = ({ onClick, label }) => <button type="button" aria-label={label} onClick={onClick} style={{ width: 44, height: 44, borderRadius: '50%', background: 'var(--surface-card)', boxShadow: 'var(--shadow-rest)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, fontWeight: 800, color: T.strong, flexShrink: 0 }}>←</button>;
+  const Tile = ({ icon, title, sub, onOpen, onMore, moreLabel }) => <div style={{ position: 'relative' }}>
+    <button type="button" onClick={onOpen} style={{ width: '100%', boxSizing: 'border-box', background: 'var(--surface-card)', borderRadius: 18, padding: '16px 14px', boxShadow: 'var(--shadow-rest)', display: 'flex', flexDirection: 'column', gap: 6, textAlign: 'left' }}>
+      <span style={{ fontSize: 30, lineHeight: 1 }}>{icon}</span>
+      <span style={{ display: 'block', maxWidth: '100%', fontSize: 14, fontWeight: 800, color: T.strong, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', paddingRight: 28, boxSizing: 'border-box' }}>{title}</span>
+      <span style={{ display: 'block', maxWidth: '100%', fontSize: 12, fontWeight: 700, color: T.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
+    </button>
+    <button type="button" aria-label={moreLabel} onClick={onMore} style={{ position: 'absolute', top: 2, right: 2, width: 44, height: 44, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 800, color: 'var(--text-muted)' }}>⋯</button>
+  </div>;
+  const ico = d => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
+  const tabs = [
+    { key: 'today', label: 'Today', icon: ico(<React.Fragment><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M10 9.5v5l4.5-2.5z" fill="currentColor" stroke="none" /></React.Fragment>) },
+    { key: 'essentials', label: 'VIP', icon: ico(<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />) },
+    { key: 'channels', label: 'Channels', icon: ico(<React.Fragment><path d="M4 6h16M4 12h16M4 18h10" /></React.Fragment>) },
+    { key: 'stats', label: 'Stats', icon: ico(<React.Fragment><path d="M5 20V11M12 20V5M19 20v-6" /></React.Fragment>) },
+    { key: 'settings', label: 'Settings', icon: ico(<React.Fragment><circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /></React.Fragment>) }
+  ];
   return (
-    <div data-theme={st.theme} style={{ width: 390, height: 'min(844px, calc(100vh - 48px))', margin: '24px auto', background: 'var(--surface-app)', borderRadius: 32, boxShadow: 'var(--shadow-phone)', display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative', fontFamily: T.body }}>
-      {st.screen === 'home' && <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} data-screen-label="Home">
-        <div style={{ padding: '24px 24px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+    <div data-theme={st.theme} className="st-frame st-app" style={{ background: 'var(--surface-app)', display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative', fontFamily: T.body }}>
+      {st.screen === 'home' && <div className="st-home" data-screen-label="Home">
+        <div className="st-head" style={{ padding: '24px 24px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           {TH.sign === 'plaza' && <React.Fragment>
             <div style={{ background: '#1E6B4F', border: '2px solid #F5F1E8', borderRadius: 10, padding: '7px 12px', color: '#fff' }}>
               <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.12em', whiteSpace: 'nowrap' }}>SCREEN TOLL PLAZA</div>
               <div style={{ fontSize: 17, fontWeight: 800, whiteSpace: 'nowrap' }}>{headerByTab[st.tab]} ⟶</div>
             </div>
             <div style={{ background: '#000', border: '1px solid #2E2A22', borderRadius: 10, padding: '8px 12px', textAlign: 'right' }}>
-              <div style={{ fontFamily: 'monospace', fontSize: 9, fontWeight: 700, color: '#8C8574', letterSpacing: '0.1em' }}>TOLL BALANCE</div>
+              <div style={{ fontFamily: 'monospace', fontSize: 10, fontWeight: 700, color: '#A39C8A', letterSpacing: '0.1em' }}>TOLL BALANCE</div>
               <div style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 800, color: '#F0B429', textShadow: '0 0 8px rgba(240,180,41,.6)', whiteSpace: 'nowrap' }}>{minutesLeft} MIN · {videosLeft} PASS</div>
             </div>
           </React.Fragment>}
@@ -341,22 +426,26 @@ function App({ sb, session, access, onSignOut }) {
             <BudgetPill label={minutesLeft + ' min · ' + videosLeft + ' left'} />
           </React.Fragment>}
         </div>
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+        <div className="st-main st-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
           {st.tab === 'today' && <div>
             <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>{st.queue.length ? st.queue.length + " picks in your queue. That's the whole feed." : 'Your queue is empty — paste a video you actually want.'}</div>
+            <div style={{ padding: '4px 24px 0', fontSize: 12, color: T.muted, fontWeight: 700 }}>{todayLabel} · resets at midnight</div>
             <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
               {st.openPlaylist && (() => { const pl = st.playlists.find(p => p.id === st.openPlaylist); return pl ? <React.Fragment>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div onClick={() => setSt(s => ({ ...s, openPlaylist: null }))} style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--surface-card)', boxShadow: 'var(--shadow-rest)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 800, color: T.strong, cursor: 'pointer', flexShrink: 0 }}>←</div>
+                  <BackBtn label="Back to your queue" onClick={() => setSt(s => ({ ...s, openPlaylist: null }))} />
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 15, fontWeight: 800, color: T.strong, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>▶ {pl.title}</div>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: T.muted, whiteSpace: 'nowrap' }}>{pl.channel} · {pl.count} videos</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, whiteSpace: 'nowrap' }}>{pl.channel} · {pl.count} videos</div>
                   </div>
                 </div>
+                {isLocked && <InfoBanner tone="accent" dot={false}>Today's toll is paid. These open again at midnight.</InfoBanner>}
+                <div className="st-cards">
                 {pl.items.map(v => <VideoCard key={v.id} title={v.title} channel={v.channel} link={v.url} thumb={v.thumb}
-                  costLabel="Counts minute-for-minute while you watch" actionLabel={TH.pay}
+                  costLabel="Counts minute-for-minute while you watch" actionLabel={isLocked ? 'Opens at midnight' : TH.pay} actionDisabled={isLocked}
                   actions={[{ label: st.queue.some(q => q.vid === v.vid) ? 'In queue ✓' : '+ Add to queue', onClick: () => setSt(s => s.queue.some(q => q.vid === v.vid) ? s : { ...s, queue: [{ ...v, id: Date.now() }, ...s.queue] }) }]}
                   onAction={() => !isLocked && setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, intentChip: null, intentText: '' }))} />)}
+                </div>
               </React.Fragment> : null; })()}
               {!st.openPlaylist && <React.Fragment>
               {TH.stripes && <Stripe h={7} />}
@@ -368,20 +457,22 @@ function App({ sb, session, access, onSignOut }) {
                 {st.addErr && <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-text-deep)' }}>{st.addErr}</div>}
               </div>
               {st.playlists.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                {st.playlists.map(p => <div key={p.id} onClick={() => setSt(s => ({ ...s, openPlaylist: p.id }))} style={{ background: 'var(--surface-card)', borderRadius: 18, padding: '16px 14px', boxShadow: 'var(--shadow-rest)', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 6, position: 'relative' }}>
-                  <div onClick={e => { e.stopPropagation(); setSt(s => ({ ...s, plOpen: true, plTarget: p.id, plInput: 'https://www.youtube.com/playlist?list=' + p.id })); }} style={{ position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 800, color: 'var(--text-faint)', cursor: 'pointer' }}>⋯</div>
-                  <div style={{ fontSize: 30, lineHeight: 1 }}>▶</div>
-                  <div style={{ fontSize: 14, fontWeight: 800, color: T.strong, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', paddingRight: 20 }}>{p.title}</div>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: T.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Playlist · {p.count} videos</div>
-                </div>)}
+                {st.playlists.map(p => <Tile key={p.id} icon="▶" title={p.title} sub={'Playlist · ' + p.count + ' videos'} moreLabel={'Options for ' + p.title}
+                  onOpen={() => setSt(s => ({ ...s, openPlaylist: p.id }))}
+                  onMore={() => setSt(s => ({ ...s, plOpen: true, plTarget: p.id, plInput: 'https://www.youtube.com/playlist?list=' + p.id }))} />)}
               </div>}
-              {isLocked && <InfoBanner tone="accent" dot={false}>{TH.sign === 'plain' ? 'Toll paid for today — the queue unlocks tomorrow. ★ VIP Lane stays open.' : '■ LANE CLOSED ■ — toll paid for today; the queue reopens tomorrow. ★ VIP Lane stays open.'}</InfoBanner>}
+              {isLocked && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <InfoBanner tone="accent" dot={false}>{TH.sign === 'plain' ? 'Toll paid for today — the queue unlocks at midnight. ★ VIP Lane stays open.' : '■ LANE CLOSED ■ — toll paid for today; the queue reopens at midnight. ★ VIP Lane stays open.'}</InfoBanner>
+                {st.essentials.length > 0 && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => setSt(s => ({ ...s, tab: 'essentials' }))}>Go to ★ VIP Lane</Button>}
+              </div>}
+              <div className="st-cards">
               {st.queue.map(v => <VideoCard key={v.id} title={v.title} channel={v.channel} link={v.url} thumb={v.thumb}
                 badge={v.downloaded ? '⬇ On your device' : undefined}
                 costLabel="Counts minute-for-minute while you watch"
-                actionLabel={TH.pay}
-                actions={[{ label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'queue') }, { label: '★ Move to VIP Lane', onClick: () => setSt(s => ({ ...s, essOpen: true, essPendingId: v.id, essReason: '' })) }, { label: 'Remove', faint: true, onClick: () => setSt(s => ({ ...s, queue: s.queue.filter(q => q.id !== v.id) })) }]}
+                actionLabel={isLocked ? 'Opens at midnight' : TH.pay} actionDisabled={isLocked}
+                actions={[{ label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'queue') }, { label: '★ Move to VIP Lane', onClick: () => setSt(s => ({ ...s, essOpen: true, essPendingId: v.id, essReason: '' })) }, { label: 'Remove', faint: true, onClick: () => removeItem('queue', q => q.id === v.id, 'Removed ' + v.title) }]}
                 onAction={() => !isLocked && setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, intentChip: null, intentText: '' }))} />)}
+              </div>
               {TH.stripes && <div style={{ background: 'var(--surface-card)', borderRadius: 16, padding: '12px 16px', boxShadow: 'var(--shadow-rest)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 11, fontWeight: 800, color: T.muted }}><span style={{ whiteSpace: 'nowrap' }}>TOLL METER</span><span style={{ whiteSpace: 'nowrap' }}>{Math.floor(st.usedSec / 60)} / {Math.round(budgetSec / 60)} MIN USED</span></div>
                 <div style={{ height: 12, borderRadius: 6, background: 'var(--track)', overflow: 'hidden' }}><Stripe h={12} style={{ width: Math.max(3, st.usedSec / budgetSec * 100) + '%', borderRadius: 0 }} /></div>
@@ -393,10 +484,12 @@ function App({ sb, session, access, onSignOut }) {
           {st.tab === 'essentials' && <div>
             <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>Unlimited replays, no toll — only videos that earn the lane.</div>
             <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+              {st.essentials.length > 0 && <div className="st-cards">
               {st.essentials.map(v => <VideoCard key={v.id} title={v.title} channel={v.channel} link={v.url} thumb={v.thumb}
                 badge={'★ VIP · unlimited' + (v.downloaded ? ' · ⬇ on device' : '')} actionLabel={TH.vipWatch} costLabel="Rides free — doesn't touch your budget"
-                actions={[{ label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'essentials') }, { label: 'Remove', faint: true, onClick: () => setSt(s => ({ ...s, essentials: s.essentials.filter(q => q.id !== v.id) })) }]}
+                actions={[{ label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'essentials') }, { label: 'Remove', faint: true, onClick: () => removeItem('essentials', q => q.id === v.id, 'Removed ' + v.title) }]}
                 onAction={() => startEssential(v.id)} />)}
+              </div>}
               {st.essentials.length === 0 && <InfoBanner dot={false}>The VIP Lane is empty. On the Today tab, tap "★ Move to VIP Lane" under a video — after a lot of thinking.</InfoBanner>}
               {st.essentials.length > 0 && <InfoBanner dot={false}>These play free of the toll — even after the daily lock. Add sparingly.</InfoBanner>}
             </div>
@@ -410,19 +503,16 @@ function App({ sb, session, access, onSignOut }) {
               </div>
               {!st.openFolder && <React.Fragment>
                 {folders.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  {folders.map(f => <div key={f} onClick={() => setSt(s => ({ ...s, openFolder: f }))} style={{ background: 'var(--surface-card)', borderRadius: 18, padding: '18px 16px', boxShadow: 'var(--shadow-rest)', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 6, position: 'relative' }}>
-                    <div onClick={e => { e.stopPropagation(); setSt(s => ({ ...s, iconOpen: true, iconTarget: f })); }} style={{ position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 800, color: 'var(--text-faint)', cursor: 'pointer' }}>⋯</div>
-                    <div style={{ fontSize: 30, lineHeight: 1 }}>{fIcon(f)}</div>
-                    <div style={{ fontSize: 14, fontWeight: 800, color: T.strong, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{f}</div>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: T.muted }}>{st.channels.filter(c => c.folder === f).length} channel{st.channels.filter(c => c.folder === f).length === 1 ? '' : 's'}</div>
-                  </div>)}
+                  {folders.map(f => { const n = st.channels.filter(c => c.folder === f).length; return <Tile key={f} icon={fIcon(f)} title={f} sub={n + ' channel' + (n === 1 ? '' : 's')} moreLabel={'Change the icon for ' + f}
+                    onOpen={() => setSt(s => ({ ...s, openFolder: f }))}
+                    onMore={() => setSt(s => ({ ...s, iconOpen: true, iconTarget: f }))} />; })}
                 </div>}
                 {folders.length > 0 && looseChannels.length > 0 && <div style={{ fontSize: 14, fontWeight: 800, color: T.strong, padding: '4px 2px 0' }}>Unsorted <span style={{ fontSize: 12, fontWeight: 700, color: T.muted }}>{looseChannels.length}</span></div>}
                 {looseChannels.map(renderChannel)}
               </React.Fragment>}
               {st.openFolder && <React.Fragment>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div onClick={() => setSt(s => ({ ...s, openFolder: null }))} style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--surface-card)', boxShadow: 'var(--shadow-rest)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 800, color: T.strong, cursor: 'pointer', flexShrink: 0 }}>←</div>
+                  <BackBtn label="Back to all channels" onClick={() => setSt(s => ({ ...s, openFolder: null }))} />
                   <div style={{ fontSize: 16, fontWeight: 800, color: T.strong, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{fIcon(st.openFolder)} {st.openFolder}</div>
                   <div style={{ fontSize: 12, fontWeight: 700, color: T.muted }}>{st.channels.filter(c => c.folder === st.openFolder).length}</div>
                 </div>
@@ -466,7 +556,7 @@ function App({ sb, session, access, onSignOut }) {
             </div>
           </div>}
           {st.tab === 'stats' && <div>
-            <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>Your week, honestly.</div>
+            <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>Your last 7 days, honestly.</div>
             <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
               <WeekChart days={week} />
               <div style={{ display: 'flex', gap: 12 }}>
@@ -474,10 +564,22 @@ function App({ sb, session, access, onSignOut }) {
                 <StatCard value={weekBreaks} label="water breaks taken" tone="go" />
                 <StatCard value={daysUnder} label="days under budget" tone="accent" />
               </div>
+              <div style={{ background: 'var(--surface-card)', borderRadius: 22, padding: '18px 18px 14px', boxShadow: 'var(--shadow-card)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontSize: 14, fontWeight: 800, color: T.strong }}>Why you pressed play</div>
+                {weekIntents.length === 0 && <div style={{ fontSize: 13, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>Your answers to "what are you here for?" show up here.</div>}
+                {weekIntents.slice(0, 8).map((x, i) => <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 2, paddingTop: i ? 10 : 0, borderTop: i ? '1px solid var(--border-hairline)' : 'none' }}>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: T.strong }}>{x.t}</div>
+                  {x.v && <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.v}</div>}
+                </div>)}
+              </div>
             </div>
           </div>}
         </div>
-        <TabBar items={[{ key: 'today', label: 'Today' }, { key: 'essentials', label: '★ VIP' }, { key: 'channels', label: 'Channels' }, { key: 'stats', label: 'Stats' }, { key: 'settings', label: '⚙' }]} active={st.tab} onChange={k => setSt(s => ({ ...s, tab: k }))} />
+        <TabBar className="st-tabs" items={tabs} active={st.tab} onChange={k => setSt(s => ({ ...s, tab: k }))} />
+        {st.undo && <div className="st-toast" role="status" style={{ position: 'absolute', left: 16, right: 16, bottom: 'calc(84px + env(safe-area-inset-bottom))', zIndex: 5, display: 'flex', alignItems: 'center', gap: 12, background: 'var(--text-strong)', color: 'var(--surface-app)', borderRadius: 16, padding: '6px 6px 6px 16px', boxShadow: 'var(--shadow-card)', maxWidth: 560 }}>
+          <div style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{st.undo.label}</div>
+          <button type="button" onClick={undoRemove} style={{ minHeight: 44, padding: '0 14px', fontSize: 14, fontWeight: 800, color: 'var(--accent-hex)' }}>Undo</button>
+        </div>}
       </div>}
       {st.screen === 'gate' && <div style={{ display: 'flex', flexDirection: 'column', flex: 1, alignItems: 'center', justifyContent: 'center', gap: 26 }} data-screen-label="Toll gate">
         {TH.gate === 'stamp' ? <div style={{ background: '#fff', borderRadius: 12, padding: '18px 22px', boxShadow: '0 10px 26px rgba(60,40,20,.18)', position: 'relative' }}>
@@ -497,9 +599,14 @@ function App({ sb, session, access, onSignOut }) {
           <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--accent)', animation: 'sipPulse 1.5s ease-in-out infinite' }}></div>
           <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--accent-text-deep)' }}>{minutesLeft} min left today — wrap up soon</div>
         </div>}
-        <div style={{ margin: '20px 24px 0', borderRadius: 22, overflow: 'hidden', boxShadow: 'var(--shadow-card)', background: '#000' }}>
-          {cur && cur.vid ? <iframe title="player" src={'https://www.youtube.com/embed/' + cur.vid + '?autoplay=1&rel=0'} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen style={{ width: '100%', height: 200, border: 0, display: 'block' }}></iframe> : <ThumbPlaceholder height={200} dark label="video player" />}
+        <div className="st-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 900, margin: '0 auto' }}>
+        <div style={{ margin: '20px 24px 0', borderRadius: 22, overflow: 'hidden', boxShadow: 'var(--shadow-card)', background: '#000', flexShrink: 0 }}>
+          {cur && cur.vid ? <iframe title="player" src={'https://www.youtube.com/embed/' + cur.vid + '?autoplay=1&rel=0'} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen style={{ width: '100%', height: 'auto', aspectRatio: '16 / 9', border: 0, display: 'block' }}></iframe> : <ThumbPlaceholder height={200} dark label="video player" />}
         </div>
+        {!curIsEss && st.curIntent && <div style={{ margin: '14px 24px 0', background: 'var(--accent-tint)', borderRadius: 14, padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: 'var(--accent-text-deep)' }}>YOU CAME HERE TO</div>
+          <div style={{ fontSize: 15, fontWeight: 800, color: T.strong }}>{st.curIntent}</div>
+        </div>}
         <div style={{ padding: '16px 24px 0', display: 'flex', flexDirection: 'column', gap: 4 }}>
           <div style={{ fontSize: 17, fontWeight: 800, color: T.strong, lineHeight: 1.3 }}>{cur ? cur.title : ''}</div>
           <div style={{ fontSize: 13, fontWeight: 700, color: T.muted }}>{cur ? cur.channel : ''}</div>
@@ -519,7 +626,8 @@ function App({ sb, session, access, onSignOut }) {
           <Button shape="rounded" size="lg" block onClick={() => finishWatch(true)}>{curIsEss ? "I'm done" : TH.gate === 'none' ? "I'm done — start my water break" : "I'm done — pull into the rest area"}</Button>
           {!curIsEss && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => finishWatch(false)}>Save for later — minutes still counted</Button>}
         </div>
-        <div style={{ marginTop: 'auto', padding: '0 24px 22px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'var(--text-faint-warm)' }}>time on this screen counts toward your toll</div>
+        <div style={{ marginTop: 'auto', padding: '18px 24px 22px', textAlign: 'center', fontSize: 12, fontWeight: 700, color: 'var(--text-faint-warm)' }}>time on this screen counts toward your toll</div>
+        </div>
       </div>}
       {st.screen === 'break' && <div style={{ display: 'flex', flexDirection: 'column', flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, background: 'var(--calm-bg)', padding: 32 }} data-screen-label="Rest area">
         {TH.gate !== 'none' && <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.12em', color: 'var(--calm-text)', whiteSpace: 'nowrap' }}>⛽ REST AREA · NEXT EXIT 0 MI</div>}
@@ -530,13 +638,13 @@ function App({ sb, session, access, onSignOut }) {
         </div>
         <div style={{ padding: '8px 16px', background: 'var(--surface-card)', borderRadius: 999, fontSize: 12, fontWeight: 800, color: 'var(--calm-text)' }}>No skipping — that was the deal</div>
       </div>}
-      {st.screen === 'lock' && <div style={{ display: 'flex', flexDirection: 'column', flex: 1, padding: '36px 28px 28px', gap: 20, background: 'var(--surface-lock)', overflowY: 'auto' }} data-screen-label="Locked">
+      {st.screen === 'lock' && <div className="st-scroll" style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, padding: '36px 28px 28px', gap: 20, background: 'var(--surface-lock)', overflowY: 'auto' }} data-screen-label="Locked"><div style={{ display: 'flex', flexDirection: 'column', gap: 20, flex: 1, width: '100%', maxWidth: 640, margin: '0 auto' }}>
         {TH.lock === 'led' && <React.Fragment>
           <div style={{ alignSelf: 'center', background: '#3B0F0C', border: '1px solid #6B1A14', borderRadius: 10, padding: '6px 16px', fontFamily: 'monospace', fontSize: 12, fontWeight: 800, color: '#FF6B5A', letterSpacing: '0.1em', animation: 'blinkLed 1.6s infinite', whiteSpace: 'nowrap' }}>■ LANE CLOSED ■</div>
           <Stripe h={16} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: 28, fontWeight: 800, color: T.strong, lineHeight: 1.2 }}>Toll paid. Barrier's down.</div>
-            <div style={{ fontSize: 15, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>{st.lockReason === 'time' ? 'Your ' + BUDGET_MIN + ' minutes are used up.' : "You've used your " + maxVideos + ' passes.'} Nicely done — you watched what you came for. The gate lifts tomorrow.</div>
+            <div style={{ fontSize: 15, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>{st.lockReason === 'time' ? 'Your ' + BUDGET_MIN + ' minutes are used up.' : "You've used your " + maxVideos + ' passes.'} Nicely done — you watched what you came for. The gate lifts at midnight.</div>
           </div>
           <div style={{ background: '#000', borderRadius: 12, padding: '12px 16px', border: '1px solid #2E2A22', fontFamily: 'monospace', fontSize: 11, color: '#F0B429', lineHeight: 1.9, animation: 'printDown 1s ease' }}>TODAY'S RECEIPT<br/>VIDEOS ......... {st.videosWatched}<br/>MINUTES ....... {Math.round(st.usedSec / 60)}<br/>REST STOPS ..... {st.breaksTaken}<br/>STATUS ... PAID IN FULL</div>
         </React.Fragment>}
@@ -587,7 +695,7 @@ function App({ sb, session, access, onSignOut }) {
         </div>}
         {st.extensionUsed && <InfoBanner tone="accent" dot={false} align="center" style={{ marginTop: 'auto' }}>Emergency extension already used today.</InfoBanner>}
         <Button variant="secondary" size="sm" onClick={() => setSt(s => ({ ...s, screen: 'home', tab: 'essentials' }))} style={{ alignSelf: 'center' }}>Back to the app</Button>
-      </div>}
+      </div></div>}
       <BottomSheet open={st.intentOpen} onScrimClick={() => setSt(s => ({ ...s, intentOpen: false, pendingId: null }))}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }} data-screen-label="Intent prompt">
           <div style={{ fontSize: 19, fontWeight: 800, color: T.strong }}>Before you press play —</div>
@@ -619,7 +727,7 @@ function App({ sb, session, access, onSignOut }) {
           <div style={{ fontSize: 14, fontWeight: 600, color: T.muted }}>Pick an icon for this folder</div>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-          {EMOJIS.map(e => <div key={e} onClick={() => setSt(s => ({ ...s, iconOpen: false, folderIcons: { ...s.folderIcons, [s.iconTarget]: e }, iconTarget: null }))} style={{ width: 46, height: 46, borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, cursor: 'pointer', background: st.iconTarget && fIcon(st.iconTarget) === e ? 'var(--accent-tint)' : 'var(--surface-app)', boxShadow: 'var(--shadow-chip)' }}>{e}</div>)}
+          {EMOJIS.map(e => <button type="button" key={e} aria-pressed={!!(st.iconTarget && fIcon(st.iconTarget) === e)} onClick={() => setSt(s => ({ ...s, iconOpen: false, folderIcons: { ...s.folderIcons, [s.iconTarget]: e }, iconTarget: null }))} style={{ width: 46, height: 46, borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, background: st.iconTarget && fIcon(st.iconTarget) === e ? 'var(--accent-tint)' : 'var(--surface-app)', boxShadow: 'var(--shadow-chip)' }}>{e}</button>)}
         </div>
       </BottomSheet>
       <BottomSheet open={st.plOpen} onScrimClick={() => setSt(s => ({ ...s, plOpen: false, plTarget: null }))}>
@@ -629,7 +737,7 @@ function App({ sb, session, access, onSignOut }) {
         </div>
         <TextField value={st.plInput} onChange={e => setSt(s => ({ ...s, plInput: e.target.value }))} onKeyDown={e => e.key === 'Enter' && savePlaylistLink()} placeholder="https://www.youtube.com/playlist?list=…" />
         <div style={{ display: 'flex', gap: 10 }}>
-          <Button variant="secondary" shape="rounded" size="lg" style={{ flex: 1 }} onClick={() => setSt(s => ({ ...s, plOpen: false, playlists: s.playlists.filter(p => p.id !== s.plTarget), openPlaylist: s.openPlaylist === s.plTarget ? null : s.openPlaylist, plTarget: null }))}>✕ Remove</Button>
+          <Button variant="secondary" shape="rounded" size="lg" style={{ flex: 1 }} onClick={() => { const pl = st.playlists.find(p => p.id === st.plTarget); removeItem('playlists', p => p.id === st.plTarget, 'Removed ' + (pl ? pl.title : 'playlist'), s => ({ plOpen: false, plTarget: null, openPlaylist: s.openPlaylist === s.plTarget ? null : s.openPlaylist })); }}>✕ Remove</Button>
           <Button shape="rounded" size="lg" style={{ flex: 2 }} disabled={!listFrom(st.plInput.trim())} onClick={savePlaylistLink}>Save & reload</Button>
         </div>
       </BottomSheet>
@@ -643,8 +751,8 @@ function App({ sb, session, access, onSignOut }) {
           {targetCh && targetCh.folder && <Chip label="✕ No folder" onClick={() => setFolder(null)} />}
         </div>}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-          <span style={{ fontSize: 10, fontWeight: 800, color: T.muted, letterSpacing: '0.08em' }}>NEW FOLDER ICON</span>
-          {EMOJIS.map(e => <div key={e} onClick={() => setSt(s => ({ ...s, folderEmoji: e }))} style={{ width: 30, height: 30, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, cursor: 'pointer', background: st.folderEmoji === e ? 'var(--accent-tint)' : 'var(--surface-app)', boxShadow: 'var(--shadow-chip)' }}>{e}</div>)}
+          <span style={{ width: '100%', fontSize: 11, fontWeight: 800, color: T.muted, letterSpacing: '0.08em' }}>NEW FOLDER ICON</span>
+          {EMOJIS.map(e => <button type="button" key={e} aria-pressed={st.folderEmoji === e} onClick={() => setSt(s => ({ ...s, folderEmoji: e }))} style={{ width: 44, height: 44, borderRadius: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, background: st.folderEmoji === e ? 'var(--accent-tint)' : 'var(--surface-app)', boxShadow: 'var(--shadow-chip)' }}>{e}</button>)}
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <TextField value={st.folderInput} onChange={e => setSt(s => ({ ...s, folderInput: e.target.value }))} onKeyDown={e => e.key === 'Enter' && st.folderInput.trim() && setFolder(st.folderInput.trim())} placeholder="New folder, e.g. Cooking" style={{ flex: 1 }} />
