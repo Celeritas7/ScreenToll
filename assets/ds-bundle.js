@@ -18,6 +18,7 @@ function Button({
   disabled = false,
   onClick,
   style,
+  ariaLabel,
   children
 }) {
   const [hover, setHover] = React.useState(false);
@@ -29,7 +30,12 @@ function Button({
   const fs = size === 'sm' ? 13 : 14;
   const radius = shape === 'pill' ? 'var(--r-pill)' : shape === 'rounded-sm' ? 'var(--r-btn)' : 'var(--r-field)';
   const base = {
-    display: block ? 'block' : 'inline-flex',
+    display: block ? 'flex' : 'inline-flex',
+    width: block ? '100%' : undefined,
+    boxSizing: 'border-box',
+    minHeight: 44,
+    border: 'none',
+    lineHeight: 1.2,
     alignItems: 'center',
     justifyContent: 'center',
     textAlign: 'center',
@@ -60,7 +66,10 @@ function Button({
       color: hover && !disabled ? 'var(--text-strong)' : 'var(--text-muted)'
     }
   };
-  return /*#__PURE__*/React.createElement("div", {
+  return /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    disabled: disabled,
+    "aria-label": ariaLabel,
     style: {
       ...base,
       ...looks[variant],
@@ -83,10 +92,16 @@ function Chip({
   shadow = false,
   style
 }) {
-  return /*#__PURE__*/React.createElement("div", {
+  return /*#__PURE__*/React.createElement(onClick ? "button" : "div", {
+    type: onClick ? "button" : undefined,
+    "aria-pressed": onClick ? selected : undefined,
     onClick: onClick,
     style: {
       display: 'inline-flex',
+      alignItems: 'center',
+      minHeight: onClick ? 44 : undefined,
+      boxSizing: 'border-box',
+      border: 'none',
       padding: '9px 16px',
       borderRadius: 'var(--r-pill)',
       whiteSpace: 'nowrap',
@@ -296,12 +311,16 @@ function ChannelRow({
       textOverflow: 'ellipsis',
       display: 'block'
     }
-  }, link.replace(/^https?:\/\/(www\.)?/, ''), " \u2197"), secondaryLabel && /*#__PURE__*/React.createElement("div", {
+  }, link.replace(/^https?:\/\/(www\.)?/, ''), " \u2197"), secondaryLabel && /*#__PURE__*/React.createElement("button", {
+    type: "button",
     onClick: onSecondary,
     style: {
       alignSelf: 'flex-start',
+      background: 'none',
+      border: 'none',
+      padding: '8px 0',
       fontFamily: 'var(--font-body)',
-      fontSize: 11,
+      fontSize: 12,
       fontWeight: 800,
       color: 'var(--text-faint)',
       cursor: 'pointer',
@@ -309,18 +328,23 @@ function ChannelRow({
       textUnderlineOffset: 3,
       whiteSpace: 'nowrap'
     }
-  }, secondaryLabel)), onRemove && /*#__PURE__*/React.createElement("div", {
+  }, secondaryLabel)), onRemove && /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "aria-label": 'Remove ' + (name || 'channel'),
     onClick: onRemove,
     style: {
       flexShrink: 0,
-      width: 28,
-      height: 28,
+      background: 'none',
+      border: 'none',
+      padding: 0,
+      width: 44,
+      height: 44,
       borderRadius: '50%',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
       fontFamily: 'var(--font-body)',
-      fontSize: 13,
+      fontSize: 15,
       fontWeight: 800,
       color: 'var(--text-faint)',
       cursor: 'pointer'
@@ -573,6 +597,7 @@ function VideoCard({
   badge,
   thumb,
   actionLabel = 'Watch',
+  actionDisabled = false,
   onAction,
   secondaryLabel,
   onSecondary,
@@ -602,9 +627,11 @@ function VideoCard({
   }, thumb ? /*#__PURE__*/React.createElement("img", {
     src: thumb,
     alt: "",
+    loading: "lazy",
     style: {
       width: '100%',
-      height: 180,
+      height: 'auto',
+      aspectRatio: '16 / 9',
       objectFit: 'cover',
       display: 'block',
       background: 'var(--surface-thumb)'
@@ -681,20 +708,26 @@ function VideoCard({
       display: 'block'
     }
   }, link.replace(/^https?:\/\/(www\.)?/, ''), " \u2197")), /*#__PURE__*/React.createElement(__ds_scope.Button, {
-    onClick: onAction
+    onClick: onAction,
+    disabled: actionDisabled
   }, actionLabel)), acts.length > 0 && /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       justifyContent: 'flex-end',
       flexWrap: 'wrap',
-      gap: 14
+      gap: 6
     }
-  }, acts.map(a => /*#__PURE__*/React.createElement("div", {
+  }, acts.map(a => /*#__PURE__*/React.createElement("button", {
+    type: "button",
     key: a.label,
     onClick: a.onClick,
     style: {
+      background: 'none',
+      border: 'none',
+      minHeight: 44,
+      padding: '0 8px',
       fontFamily: 'var(--font-body)',
-      fontSize: 12,
+      fontSize: 13,
       fontWeight: 800,
       color: a.faint ? 'var(--text-faint)' : 'var(--text-muted)',
       cursor: 'pointer',
@@ -859,16 +892,23 @@ function BottomSheet({
       background: 'var(--scrim)',
       display: 'flex',
       alignItems: 'flex-end',
-      borderRadius: frameRadius,
+      justifyContent: 'center',
+      borderRadius: 'inherit',
       zIndex: 10
     }
   }, /*#__PURE__*/React.createElement("div", {
+    className: "st-scroll",
+    role: "dialog",
+    "aria-modal": "true",
     onClick: e => e.stopPropagation(),
     style: {
       width: '100%',
+      maxWidth: 640,
+      maxHeight: '90%',
+      overflowY: 'auto',
       background: 'var(--surface-app)',
-      borderRadius: '28px 28px ' + frameRadius + 'px ' + frameRadius + 'px',
-      padding: '24px 24px 28px',
+      borderRadius: '28px 28px 0 0',
+      padding: '24px 24px calc(28px + env(safe-area-inset-bottom))',
       display: 'flex',
       flexDirection: 'column',
       gap: 16,
@@ -885,45 +925,60 @@ function TabBar({
   items = [],
   active,
   onChange,
+  className,
   style
 }) {
-  return /*#__PURE__*/React.createElement("div", {
+  return /*#__PURE__*/React.createElement("nav", {
+    className: className,
+    "aria-label": "Sections",
     style: {
       display: 'flex',
       justifyContent: 'space-around',
-      padding: '14px 24px 26px',
+      padding: '8px 8px calc(10px + env(safe-area-inset-bottom))',
       background: 'var(--surface-card)',
       borderTop: '1px solid var(--border-hairline)',
       ...style
     }
   }, items.map(it => {
     const on = it.key === active;
-    return /*#__PURE__*/React.createElement("div", {
+    return /*#__PURE__*/React.createElement("button", {
+      type: "button",
       key: it.key,
+      "aria-current": on ? 'page' : undefined,
       onClick: () => onChange && onChange(it.key),
       style: {
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
+        justifyContent: 'center',
         gap: 3,
-        minWidth: 64,
+        flex: 1,
+        minWidth: 56,
+        minHeight: 52,
+        background: 'none',
+        border: 'none',
+        padding: '4px 2px',
         cursor: 'pointer',
         userSelect: 'none'
       }
-    }, /*#__PURE__*/React.createElement("div", {
+    }, /*#__PURE__*/React.createElement("span", {
+      "aria-hidden": "true",
       style: {
         width: 26,
         height: 26,
-        borderRadius: 'var(--r-tabicon)',
-        background: on ? 'var(--accent)' : 'var(--border-soft)',
-        transition: 'background 0.15s'
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: on ? 'var(--accent)' : 'var(--text-muted)',
+        transition: 'color 0.15s'
       }
-    }), /*#__PURE__*/React.createElement("div", {
+    }, it.icon), /*#__PURE__*/React.createElement("span", {
       style: {
         fontFamily: 'var(--font-body)',
         fontSize: 12,
         fontWeight: 800,
-        color: on ? 'var(--text-strong)' : 'var(--text-muted)'
+        color: on ? 'var(--text-strong)' : 'var(--text-muted)',
+        whiteSpace: 'nowrap'
       }
     }, it.label));
   }));
