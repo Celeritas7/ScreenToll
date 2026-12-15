@@ -63,21 +63,100 @@ const localKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(
 let todayKey = localKey(new Date());
 const vidFrom = u => { const m = String(u).match(/(?:youtu\.be\/|[?&]v=|shorts\/|embed\/|live\/)([\w-]{11})/); return m ? m[1] : null; };
 const listFrom = u => { const m = String(u).match(/[?&]list=([\w-]+)/); return m ? m[1] : null; };
+// ── YouTube Data API helpers. Quota is kept small: playlists cost 1 unit per 50 videos,
+// each channel check costs 1 unit (plus 1 once to look up its channel ID, which is cached).
+const YT = 'https://www.googleapis.com/youtube/v3/';
+const PL_MAX_PAGES = 20;            // up to 1,000 videos per playlist
+const FRESH_DAYS = 14, FRESH_PER_CH = 10, FRESH_MAX = 60, HIDDEN_MAX = 500;
+const QUOTA = ['quotaExceeded', 'dailyLimitExceeded', 'rateLimitExceeded', 'userRateLimitExceeded'];
+const isQuota = e => !!(e && QUOTA.includes(e.reason));
+const ytMsg = (why, msg) => QUOTA.includes(why) ? "YouTube's daily limit for this key is used up. It resets at midnight Pacific time (late afternoon in Japan)."
+  : why === 'keyInvalid' || /API key not valid/i.test(msg || '') ? 'The YouTube key is not valid. Check YOUTUBE_API_KEY in config.js.'
+  : why === 'ipRefererBlocked' || why === 'refererNotAllowedMapError' || /referer|referrer/i.test(msg || '') ? "The YouTube key doesn't allow this website. Add it to the key's website list in Google Cloud."
+  : why === 'playlistNotFound' ? "YouTube can't find this playlist. It may be private or deleted."
+  : why === 'accessNotConfigured' ? 'YouTube Data API v3 is not turned on for this key in Google Cloud.'
+  : (msg || 'YouTube error');
+async function ytGet(path, key) {
+  let r;
+  try { r = await fetch(YT + path + '&key=' + encodeURIComponent(key)); } catch (e) { throw new Error("Couldn't reach YouTube. Check your connection."); }
+  let j; try { j = await r.json(); } catch (e) { throw new Error('YouTube sent an unreadable reply (' + r.status + ').'); }
+  if (j.error) {
+    const why = (j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || '';
+    throw Object.assign(new Error(ytMsg(why, j.error.message)), { reason: why });
+  }
+  return j;
+}
+const gone = t => ['Private video', 'Deleted video'].includes(t);
+async function fetchPlaylist(pid, key) {
+  const meta = await ytGet('playlists?part=snippet&id=' + encodeURIComponent(pid), key);
+  let items = [], page = '', pages = 0;
+  const seen = new Set();
+  do {
+    const j = await ytGet('playlistItems?part=snippet&maxResults=50&playlistId=' + encodeURIComponent(pid) + (page ? '&pageToken=' + encodeURIComponent(page) : ''), key);
+    (j.items || []).forEach(it => {
+      const sn = it.snippet; const v = sn && sn.resourceId && sn.resourceId.videoId;
+      if (!v || gone(sn.title) || seen.has(v)) return; seen.add(v);
+      items.push({ id: 'pl_' + pid + '_' + v, vid: v, url: 'https://www.youtube.com/watch?v=' + v, title: sn.title, channel: sn.videoOwnerChannelTitle || 'YouTube', thumb: 'https://i.ytimg.com/vi/' + v + '/hqdefault.jpg' });
+    });
+    page = j.nextPageToken || ''; pages++;
+  } while (page && pages < PL_MAX_PAGES);
+  if (!items.length && !(meta.items && meta.items.length)) throw Object.assign(new Error(ytMsg('playlistNotFound')), { reason: 'playlistNotFound' });
+  const m = (meta.items && meta.items[0] && meta.items[0].snippet) || {};
+  return { title: m.title || '', channel: m.channelTitle || '', items, more: !!page };
+}
+// What a saved channel link tells us about the channel. Search links (/results, /c/…) can't be looked up cheaply.
+const chRef = c => {
+  const u = String(c.url || ''), n = String(c.name || '');
+  let m = u.match(/\/channel\/(UC[\w-]{22})/); if (m) return { id: m[1] };
+  m = u.match(/youtube\.com\/@([^/?#&]+)/) || n.match(/^@([^\s/?#&]+)$/); if (m) { let h = m[1]; try { h = decodeURIComponent(h); } catch (e) {} return { handle: h }; }
+  m = u.match(/youtube\.com\/user\/([^/?#&]+)/); if (m) return { user: m[1] };
+  const v = vidFrom(u); if (v) return { vid: v };
+  return null;
+};
+async function channelId(c, key) {
+  if (c.cid) return c.cid;
+  const r = chRef(c);
+  if (!r) throw Object.assign(new Error("Can't look this one up. Paste the channel's @handle link instead."), { reason: 'noRef' });
+  if (r.id) return r.id;
+  if (r.vid) {
+    const j = await ytGet('videos?part=snippet&id=' + r.vid, key);
+    const id = j.items && j.items[0] && j.items[0].snippet && j.items[0].snippet.channelId;
+    if (!id) throw new Error("YouTube can't find this channel."); return id;
+  }
+  const j = await ytGet('channels?part=id&' + (r.handle ? 'forHandle=' + encodeURIComponent('@' + r.handle) : 'forUsername=' + encodeURIComponent(r.user)), key);
+  const id = j.items && j.items[0] && j.items[0].id;
+  if (!id) throw new Error("YouTube can't find this channel."); return id;
+}
+async function channelUploads(cid, key) {
+  const j = await ytGet('playlistItems?part=snippet,contentDetails&maxResults=' + FRESH_PER_CH + '&playlistId=UU' + cid.slice(2), key);
+  return (j.items || []).filter(it => it.snippet && it.snippet.resourceId && it.snippet.resourceId.videoId && !gone(it.snippet.title)).map(it => {
+    const sn = it.snippet, v = sn.resourceId.videoId;
+    return { vid: v, url: 'https://www.youtube.com/watch?v=' + v, title: sn.title, channel: sn.videoOwnerChannelTitle || sn.channelTitle || 'YouTube', thumb: 'https://i.ytimg.com/vi/' + v + '/hqdefault.jpg', published: (it.contentDetails && it.contentDetails.videoPublishedAt) || sn.publishedAt || '' };
+  });
+}
+// Runs fn over items with at most n requests in flight.
+async function pool(items, n, fn) {
+  let i = 0, stop = false;
+  const worker = async () => { while (!stop && i < items.length) { const k = i++; if (await fn(items[k], k) === false) stop = true; } };
+  await Promise.all([...Array(Math.min(n, items.length))].map(worker));
+}
+const ago = iso => { const t = Date.parse(iso); if (!t) return ''; const d = Math.floor((Date.now() - t) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago'; };
 function loadStore() {
   try {
     const d = JSON.parse(localStorage.getItem(LS)) || {};
     const u = (d.usage && d.usage.date === todayKey) ? d.usage : { date: todayKey, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
-    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', ...u, intents: u.intents || [] };
-  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
+    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], ...u, intents: u.intents || [] };
+  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', fresh: [], freshOn: '', freshHidden: [], usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
 }
 const snapshot = st => ({
   queue: st.queue, essentials: st.essentials, channels: st.channels, playlists: st.playlists, folderIcons: st.folderIcons, apiKey: st.apiKey, theme: st.theme,
+  fresh: st.fresh, freshOn: st.freshOn, freshHidden: st.freshHidden,
   usage: { date: todayKey, usedSec: st.usedSec, videosWatched: st.videosWatched, extraSec: st.extraSec, extensionUsed: st.extensionUsed, breaksTaken: st.breaksTaken, intents: st.intents },
   history: { ...st.history, [todayKey]: { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents } }
 });
 const hydrate = d => {
   const u = (d.usage && d.usage.date === todayKey) ? d.usage : { usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
-  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0, intents: u.intents || [] };
+  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0, intents: u.intents || [] };
 };
 const CFG = window.SCREENTOLL_CONFIG || {};
 const ROLES_TABLE = CFG.ROLES_TABLE || 'authentication_mode_user_roles';
@@ -189,7 +268,8 @@ function App({ sb, session, access, onSignOut }) {
     intentOpen: false, pendingId: null, intentChip: null, intentText: '',
     essOpen: false, essPendingId: null, essReason: '',
     folderOpen: false, folderTarget: null, folderInput: '', openFolder: null, folderEmoji: '📁', openPlaylist: null, iconOpen: false, iconTarget: null, plOpen: false, plTarget: null, plInput: '',
-    curId: null, curIntent: '', sessionSec: 0, breakLeft: 0, extReason: '', lockReason: 'count', undo: null
+    curId: null, curIntent: '', sessionSec: 0, breakLeft: 0, extReason: '', lockReason: 'count', undo: null,
+    day: todayKey, plBusy: {}, checking: false, freshErrs: [], freshAll: false
   }));
   const TH = THEMES[st.theme] || THEMES.plaza;
   const budgetSec = BUDGET_MIN * 60 + st.extraSec;
@@ -221,7 +301,7 @@ function App({ sb, session, access, onSignOut }) {
       const { error } = await sb.from(STATE_TABLE).upsert({ user_id: session.user.id, data: snapshot(st), updated_at: new Date().toISOString() });
       setSync(error ? 'error' : 'synced');
     }, 1200);
-  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st._pushNow]);
+  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st.fresh, st.freshOn, st.freshHidden, st._pushNow]);
   React.useEffect(() => {
     // New day while the app is open: file yesterday in history and start a fresh budget.
     const rollDay = () => {
@@ -229,7 +309,7 @@ function App({ sb, session, access, onSignOut }) {
       if (k === todayKey) return;
       const old = todayKey;
       todayKey = k;
-      setSt(s => ({ ...s, history: { ...s.history, [old]: { min: Math.round(s.usedSec / 60), vids: s.videosWatched, breaks: s.breaksTaken, intents: s.intents } }, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], extReason: '', screen: s.screen === 'lock' ? 'home' : s.screen }));
+      setSt(s => ({ ...s, day: k, history: { ...s.history, [old]: { min: Math.round(s.usedSec / 60), vids: s.videosWatched, breaks: s.breaksTaken, intents: s.intents } }, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], extReason: '', screen: s.screen === 'lock' ? 'home' : s.screen }));
     };
     const t = setInterval(rollDay, 30000);
     const onVis = () => document.visibilityState === 'visible' && rollDay();
@@ -289,22 +369,82 @@ function App({ sb, session, access, onSignOut }) {
   const weekIntents = last7.slice().reverse().flatMap(x => (x.h && x.h.intents) || []);
   const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
   const isLocked = st.videosWatched >= maxVideos || st.usedSec >= budgetSec;
+  const freshOpen = st.fresh.filter(v => !st.queue.some(q => q.vid === v.vid) && !st.freshHidden.includes(v.vid));
   const addPlaylist = async pid => {
-    if (!st.apiKey) { setSt(s => ({ ...s, addErr: 'Playlist links need a free YouTube API key — add yours in ⚙ Settings.' })); return; }
+    if (!st.apiKey) { setSt(s => ({ ...s, addErr: 'Playlist links need a free YouTube API key — add yours in Settings.' })); return; }
     setSt(s => ({ ...s, adding: true, addErr: '' }));
     try {
-      const [mr, ir] = await Promise.all([
-        fetch('https://www.googleapis.com/youtube/v3/playlists?part=snippet,contentDetails&id=' + pid + '&key=' + st.apiKey),
-        fetch('https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=50&playlistId=' + pid + '&key=' + st.apiKey)
-      ]);
-      const mj = await mr.json(), ij = await ir.json();
-      if (ij.error) throw new Error(ij.error.message || 'API error');
-      const items = (ij.items || []).filter(it => it.snippet && it.snippet.resourceId && it.snippet.resourceId.videoId && !['Private video', 'Deleted video'].includes(it.snippet.title)).map(it => { const v = it.snippet.resourceId.videoId; return { id: 'pl_' + pid + '_' + v, vid: v, url: 'https://www.youtube.com/watch?v=' + v, title: it.snippet.title, channel: it.snippet.videoOwnerChannelTitle || 'YouTube', thumb: 'https://i.ytimg.com/vi/' + v + '/hqdefault.jpg' }; });
-      const meta = (mj.items && mj.items[0] && mj.items[0].snippet) || {};
-      const pl = { id: pid, title: meta.title || 'YouTube playlist', channel: meta.channelTitle || '', count: items.length, items };
+      const r = await fetchPlaylist(pid, st.apiKey);
+      const pl = { id: pid, title: r.title || 'YouTube playlist', channel: r.channel, count: r.items.length, items: r.items, more: r.more, refreshedOn: todayKey, newVids: [], err: '' };
       setSt(s => ({ ...s, adding: false, videoInput: '', playlists: [pl, ...s.playlists.filter(p => p.id !== pid)], openPlaylist: pid }));
     } catch (e) { setSt(s => ({ ...s, adding: false, addErr: 'Playlist import failed: ' + e.message })); }
   };
+  // Re-reads saved playlists (all of them not yet refreshed today, or just one) and marks videos that weren't there before.
+  const refreshPlaylists = async only => {
+    const key = st.apiKey; if (!key) return;
+    const list = st.playlists.filter(p => only ? p.id === only : p.refreshedOn !== todayKey);
+    const busy = v => setSt(s => ({ ...s, plBusy: { ...s.plBusy, ...Object.fromEntries(list.map(p => [p.id, v])) } }));
+    if (!list.length) return;
+    busy(true);
+    for (const p of list) {
+      try {
+        const r = await fetchPlaylist(p.id, key);
+        setSt(s => ({ ...s, plBusy: { ...s.plBusy, [p.id]: false }, playlists: s.playlists.map(x => {
+          if (x.id !== p.id) return x;
+          const had = new Set((x.items || []).map(i => i.vid));
+          const added = had.size ? r.items.filter(i => !had.has(i.vid)).map(i => i.vid) : [];
+          const keep = x.refreshedOn === todayKey ? (x.newVids || []).filter(v => r.items.some(i => i.vid === v)) : [];
+          return { ...x, title: r.title || x.title, channel: r.channel || x.channel, items: r.items, count: r.items.length, more: r.more, refreshedOn: todayKey, newVids: [...new Set([...added, ...keep])], err: '' };
+        }) }));
+      } catch (e) {
+        setSt(s => ({ ...s, plBusy: { ...s.plBusy, [p.id]: false }, playlists: s.playlists.map(x => x.id === p.id ? { ...x, err: e.message } : x) }));
+        if (isQuota(e)) break;
+      }
+    }
+    busy(false);
+  };
+  // Looks at each saved channel's latest uploads and builds the pick list. Nothing goes into the queue by itself.
+  const checkChannels = async () => {
+    const key = st.apiKey, chans = st.channels;
+    if (!key || !chans.length) return;
+    setSt(s => ({ ...s, checking: true, freshErrs: [] }));
+    const cutoff = Date.now() - FRESH_DAYS * 864e5, found = [], errs = [], cids = {};
+    let ok = 0;
+    await pool(chans, 4, async c => {
+      try {
+        const cid = await channelId(c, key); cids[c.url] = cid;
+        const ups = await channelUploads(cid, key); ok++;
+        ups.filter(v => Date.parse(v.published) >= cutoff).forEach(v => found.push({ ...v, id: 'nw_' + v.vid, chUrl: c.url, chName: c.name }));
+      } catch (e) { errs.push({ name: c.name, msg: e.message }); if (isQuota(e)) return false; }
+    });
+    setSt(s => {
+      const skip = new Set([...s.freshHidden, ...s.queue.map(q => q.vid), ...s.essentials.map(q => q.vid)]);
+      const seen = new Set();
+      const fresh = found.filter(v => !skip.has(v.vid) && !seen.has(v.vid) && seen.add(v.vid))
+        .sort((a, b) => Date.parse(b.published) - Date.parse(a.published)).slice(0, FRESH_MAX);
+      return { ...s, checking: false, freshErrs: errs,
+        fresh: ok ? fresh : s.fresh, freshOn: ok ? todayKey : s.freshOn,
+        channels: s.channels.map(c => cids[c.url] && c.cid !== cids[c.url] ? { ...c, cid: cids[c.url] } : c) };
+    });
+  };
+  const queueFresh = v => setSt(s => s.queue.some(q => q.vid === v.vid) ? s : ({ ...s,
+    queue: [{ id: Date.now(), vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb }, ...s.queue],
+    freshHidden: [...s.freshHidden.filter(x => x !== v.vid), v.vid].slice(-HIDDEN_MAX) }));
+  const hideFresh = v => setSt(s => {
+    const i = s.fresh.findIndex(x => x.vid === v.vid); if (i < 0) return s;
+    return { ...s, fresh: s.fresh.filter((_, j) => j !== i), freshHidden: [...s.freshHidden.filter(x => x !== v.vid), v.vid].slice(-HIDDEN_MAX),
+      undo: { id: Date.now(), label: 'Hid ' + v.title, list: 'fresh', item: v, index: i, unhide: v.vid } };
+  });
+  // Once a day, on open: refresh playlists first, then check channels.
+  const autoDay = React.useRef('');
+  React.useEffect(() => {
+    if (sync === 'loading' || !st.apiKey || autoDay.current === st.day) return;
+    autoDay.current = st.day;
+    (async () => {
+      await refreshPlaylists();
+      if (st.freshOn !== st.day && st.channels.length) await checkChannels();
+    })();
+  }, [sync === 'loading', st.day, !!st.apiKey]);
   const savePlaylistLink = () => {
     const pid = listFrom(st.plInput.trim());
     if (!pid) { setSt(s => ({ ...s, addErr: "That doesn't look like a playlist link.", plOpen: false, plTarget: null })); return; }
@@ -320,7 +460,7 @@ function App({ sb, session, access, onSignOut }) {
   const undoRemove = () => setSt(s => {
     const u = s.undo; if (!u) return s;
     const arr = s[u.list].slice(); arr.splice(Math.min(u.index, arr.length), 0, u.item);
-    return { ...s, [u.list]: arr, undo: null };
+    return { ...s, [u.list]: arr, undo: null, ...(u.unhide ? { freshHidden: s.freshHidden.filter(x => x !== u.unhide) } : {}) };
   });
   const addVideo = async () => {
     const raw = st.videoInput.trim(); const vid = vidFrom(raw); const pid = listFrom(raw);
@@ -436,12 +576,19 @@ function App({ sb, session, access, onSignOut }) {
                   <BackBtn label="Back to your queue" onClick={() => setSt(s => ({ ...s, openPlaylist: null }))} />
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 15, fontWeight: 800, color: T.strong, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>▶ {pl.title}</div>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, whiteSpace: 'nowrap' }}>{pl.channel} · {pl.count} videos</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{pl.channel ? pl.channel + ' · ' : ''}{pl.count} videos{(pl.newVids || []).length ? ' · ' + pl.newVids.length + ' new' : ''}</div>
                   </div>
                 </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: T.muted }}>{st.plBusy[pl.id] ? 'Updating from YouTube…' : pl.refreshedOn === st.day ? 'Updated today · refreshes once a day' : pl.refreshedOn ? 'Last updated ' + pl.refreshedOn : 'Refreshes once a day when you open the app'}</div>
+                  <Button variant="secondary" shape="rounded" size="sm" disabled={!st.apiKey || !!st.plBusy[pl.id]} onClick={() => refreshPlaylists(pl.id)}>↻ Refresh</Button>
+                </div>
+                {pl.err && !st.plBusy[pl.id] && <InfoBanner tone="accent" dot={false}>Couldn't update this playlist: {pl.err} The videos below are from the last update.</InfoBanner>}
+                {pl.more && <InfoBanner dot={false}>Showing the first {pl.count} videos of this playlist.</InfoBanner>}
                 {isLocked && <InfoBanner tone="accent" dot={false}>Today's toll is paid. These open again at midnight.</InfoBanner>}
                 <div className="st-cards">
                 {pl.items.map(v => <VideoCard key={v.id} title={v.title} channel={v.channel} link={v.url} thumb={v.thumb}
+                  badge={(pl.newVids || []).includes(v.vid) ? 'New today' : undefined}
                   costLabel="Counts minute-for-minute while you watch" actionLabel={isLocked ? 'Opens at midnight' : TH.pay} actionDisabled={isLocked}
                   actions={[{ label: st.queue.some(q => q.vid === v.vid) ? 'In queue ✓' : '+ Add to queue', onClick: () => setSt(s => s.queue.some(q => q.vid === v.vid) ? s : { ...s, queue: [{ ...v, id: Date.now() }, ...s.queue] }) }]}
                   onAction={() => !isLocked && setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, intentChip: null, intentText: '' }))} />)}
@@ -457,10 +604,13 @@ function App({ sb, session, access, onSignOut }) {
                 {st.addErr && <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-text-deep)' }}>{st.addErr}</div>}
               </div>
               {st.playlists.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                {st.playlists.map(p => <Tile key={p.id} icon="▶" title={p.title} sub={'Playlist · ' + p.count + ' videos'} moreLabel={'Options for ' + p.title}
+                {st.playlists.map(p => <Tile key={p.id} icon="▶" title={p.title} sub={st.plBusy[p.id] ? 'Updating…' : 'Playlist · ' + p.count + ' videos' + ((p.newVids || []).length ? ' · ' + p.newVids.length + ' new' : '')} moreLabel={'Options for ' + p.title}
                   onOpen={() => setSt(s => ({ ...s, openPlaylist: p.id }))}
                   onMore={() => setSt(s => ({ ...s, plOpen: true, plTarget: p.id, plInput: 'https://www.youtube.com/playlist?list=' + p.id }))} />)}
               </div>}
+              {freshOpen.length > 0 && <button type="button" onClick={() => setSt(s => ({ ...s, tab: 'channels', openFolder: null }))} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 48, padding: '10px 16px', borderRadius: 16, background: 'var(--surface-card)', boxShadow: 'var(--shadow-rest)', fontSize: 14, fontWeight: 800, color: T.strong }}>
+                <span>📺 {freshOpen.length} new from your channels</span><span style={{ color: 'var(--accent-text)', whiteSpace: 'nowrap' }}>Pick →</span>
+              </button>}
               {isLocked && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <InfoBanner tone="accent" dot={false}>{TH.sign === 'plain' ? 'Toll paid for today — the queue unlocks at midnight. ★ VIP Lane stays open.' : '■ LANE CLOSED ■ — toll paid for today; the queue reopens at midnight. ★ VIP Lane stays open.'}</InfoBanner>
                 {st.essentials.length > 0 && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => setSt(s => ({ ...s, tab: 'essentials' }))}>Go to ★ VIP Lane</Button>}
@@ -501,6 +651,29 @@ function App({ sb, session, access, onSignOut }) {
                 <TextField value={st.channelInput} onChange={e => setSt(s => ({ ...s, channelInput: e.target.value }))} onKeyDown={e => e.key === 'Enter' && addChannel()} placeholder="Paste a channel or video link…" style={{ flex: 1 }} />
                 <Button variant="go" shape="rounded" size="lg" onClick={addChannel}>Add</Button>
               </div>
+              {!st.openFolder && st.channels.length > 0 && <div style={{ background: 'var(--surface-card)', borderRadius: 18, padding: 16, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: 'var(--shadow-rest)' }} data-screen-label="New from your channels">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 15, fontWeight: 800, color: T.strong }}>New from your channels{st.fresh.length ? ' · ' + st.fresh.length : ''}</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, lineHeight: 1.5 }}>{!st.apiKey ? 'Needs the YouTube key. See Settings.' : st.checking ? 'Checking ' + st.channels.length + ' channel' + (st.channels.length === 1 ? '' : 's') + '…' : (st.freshOn === st.day ? 'Checked today' : st.freshOn ? 'Last checked ' + st.freshOn : 'Not checked yet') + ' · last ' + FRESH_DAYS + ' days · you pick what goes in the queue'}</div>
+                  </div>
+                  <Button variant="secondary" shape="rounded" size="sm" disabled={!st.apiKey || st.checking} onClick={checkChannels}>{st.checking ? '…' : '↻ Check now'}</Button>
+                </div>
+                {st.freshErrs.length > 0 && <InfoBanner tone="accent" dot={false}>{"Couldn't check " + st.freshErrs.length + ' channel' + (st.freshErrs.length === 1 ? '' : 's') + ': ' + st.freshErrs.slice(0, 3).map(e => e.name + ' (' + e.msg + ')').join('; ') + (st.freshErrs.length > 3 ? '; and ' + (st.freshErrs.length - 3) + ' more' : '')}</InfoBanner>}
+                {st.apiKey && !st.checking && st.freshOn && st.fresh.length === 0 && <div style={{ fontSize: 13, fontWeight: 600, color: T.muted }}>Nothing new in the last {FRESH_DAYS} days.</div>}
+                {(st.freshAll ? st.fresh : st.fresh.slice(0, 5)).map(v => { const inQ = st.queue.some(q => q.vid === v.vid) || st.freshHidden.includes(v.vid); return <div key={v.id} style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                  <a href={v.url} target="_blank" rel="noreferrer" aria-label={'Open ' + v.title + ' on YouTube'} style={{ flexShrink: 0 }}><img src={v.thumb} alt="" loading="lazy" style={{ width: 112, height: 63, objectFit: 'cover', borderRadius: 10, display: 'block', background: 'var(--surface-thumb)' }} /></a>
+                  <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <div style={{ fontSize: 14, fontWeight: 800, color: T.strong, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{v.title}</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v.channel}{v.published ? ' · ' + ago(v.published) : ''}</div>
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <Button variant={inQ ? 'secondary' : 'go'} shape="rounded" size="sm" disabled={inQ} onClick={() => queueFresh(v)}>{inQ ? 'Added ✓' : '+ Add to queue'}</Button>
+                      {!inQ && <button type="button" onClick={() => hideFresh(v)} style={{ minHeight: 44, padding: '0 10px', fontSize: 13, fontWeight: 800, color: 'var(--text-muted)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Hide</button>}
+                    </div>
+                  </div>
+                </div>; })}
+                {st.fresh.length > 5 && <Button variant="secondary" shape="rounded" size="sm" onClick={() => setSt(s => ({ ...s, freshAll: !s.freshAll }))}>{st.freshAll ? 'Show fewer' : 'Show all ' + st.fresh.length}</Button>}
+              </div>}
               {!st.openFolder && <React.Fragment>
                 {folders.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   {folders.map(f => { const n = st.channels.filter(c => c.folder === f).length; return <Tile key={f} icon={fIcon(f)} title={f} sub={n + ' channel' + (n === 1 ? '' : 's')} moreLabel={'Change the icon for ' + f}
@@ -542,8 +715,8 @@ function App({ sb, session, access, onSignOut }) {
                 </div>
               </div>
               <div style={{ background: 'var(--surface-card)', borderRadius: 18, padding: 16, display: 'flex', flexDirection: 'column', gap: 10, boxShadow: 'var(--shadow-rest)' }}>
-                <div style={{ fontSize: 14, fontWeight: 800, color: T.strong }}>Playlist import — YouTube API key</div>
-                {CFG.YOUTUBE_API_KEY ? <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-text)', lineHeight: 1.5 }}>Key loaded from config.js ✓ — paste playlist links on the Today tab.</div> : <React.Fragment>
+                <div style={{ fontSize: 14, fontWeight: 800, color: T.strong }}>YouTube API key — playlists and channel updates</div>
+                {CFG.YOUTUBE_API_KEY ? <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-text)', lineHeight: 1.5 }}>Key loaded from config.js ✓ Saved playlists refresh once a day, and your channels are checked for new videos when you open the app.</div> : <React.Fragment>
                   <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>Free from Google: console.cloud.google.com → new project → enable “YouTube Data API v3” → Credentials → Create API key. Put it in config.js to share it across devices, or paste it here for this device only.</div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <TextField value={st.keyInput} onChange={e => setSt(s => ({ ...s, keyInput: e.target.value }))} placeholder="AIza…" style={{ flex: 1 }} />
