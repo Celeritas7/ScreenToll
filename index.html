@@ -68,13 +68,14 @@ const listFrom = u => { const m = String(u).match(/[?&]list=([\w-]+)/); return m
 const YT = 'https://www.googleapis.com/youtube/v3/';
 const PL_MAX_PAGES = 20;            // up to 1,000 videos per playlist
 const FRESH_DAYS = 14, FRESH_PER_CH = 10, FRESH_MAX = 60, HIDDEN_MAX = 500;
+const AUTO_MAX = 5;                 // new channel videos waiting in the queue at once
 const QUOTA = ['quotaExceeded', 'dailyLimitExceeded', 'rateLimitExceeded', 'userRateLimitExceeded'];
 const isQuota = e => !!(e && QUOTA.includes(e.reason));
 const ytMsg = (why, msg) => QUOTA.includes(why) ? "YouTube's daily limit for this key is used up. It resets at midnight Pacific time (late afternoon in Japan)."
-  : why === 'keyInvalid' || /API key not valid/i.test(msg || '') ? 'The YouTube key is not valid. Check YOUTUBE_API_KEY in config.js.'
-  : why === 'ipRefererBlocked' || why === 'refererNotAllowedMapError' || /referer|referrer/i.test(msg || '') ? "The YouTube key doesn't allow this website. Add it to the key's website list in Google Cloud."
+  : why === 'keyInvalid' || /API key not valid/i.test(msg || '') ? "YouTube turned down the app's access key. Check YOUTUBE_API_KEY in config.js."
+  : why === 'ipRefererBlocked' || why === 'refererNotAllowedMapError' || /referer|referrer/i.test(msg || '') ? "YouTube's access key doesn't allow this website yet. Add the site to the key's website list in Google Cloud."
   : why === 'playlistNotFound' ? "YouTube can't find this playlist. It may be private or deleted."
-  : why === 'accessNotConfigured' ? 'YouTube Data API v3 is not turned on for this key in Google Cloud.'
+  : why === 'accessNotConfigured' ? "YouTube access isn't turned on for this key in Google Cloud (YouTube Data API v3)."
   : (msg || 'YouTube error');
 async function ytGet(path, key) {
   let r;
@@ -116,7 +117,7 @@ const chRef = c => {
 async function channelId(c, key) {
   if (c.cid) return c.cid;
   const r = chRef(c);
-  if (!r) throw Object.assign(new Error("Can't look this one up. Paste the channel's @handle link instead."), { reason: 'noRef' });
+  if (!r) throw Object.assign(new Error("Can't find this channel from its link. Open the channel's own page on YouTube and paste that link (it looks like youtube.com/@name)."), { reason: 'noRef' });
   if (r.id) return r.id;
   if (r.vid) {
     const j = await ytGet('videos?part=snippet&id=' + r.vid, key);
@@ -145,18 +146,18 @@ function loadStore() {
   try {
     const d = JSON.parse(localStorage.getItem(LS)) || {};
     const u = (d.usage && d.usage.date === todayKey) ? d.usage : { date: todayKey, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
-    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], ...u, intents: u.intents || [] };
-  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', fresh: [], freshOn: '', freshHidden: [], usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
+    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], ...u, intents: u.intents || [] };
+  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', fresh: [], freshOn: '', freshHidden: [], favs: [], usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
 }
 const snapshot = st => ({
   queue: st.queue, essentials: st.essentials, channels: st.channels, playlists: st.playlists, folderIcons: st.folderIcons, apiKey: st.apiKey, theme: st.theme,
-  fresh: st.fresh, freshOn: st.freshOn, freshHidden: st.freshHidden,
+  fresh: st.fresh, freshOn: st.freshOn, freshHidden: st.freshHidden, favs: st.favs,
   usage: { date: todayKey, usedSec: st.usedSec, videosWatched: st.videosWatched, extraSec: st.extraSec, extensionUsed: st.extensionUsed, breaksTaken: st.breaksTaken, intents: st.intents },
   history: { ...st.history, [todayKey]: { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents } }
 });
 const hydrate = d => {
   const u = (d.usage && d.usage.date === todayKey) ? d.usage : { usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
-  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0, intents: u.intents || [] };
+  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0, intents: u.intents || [] };
 };
 const CFG = window.SCREENTOLL_CONFIG || {};
 const ROLES_TABLE = CFG.ROLES_TABLE || 'authentication_mode_user_roles';
@@ -269,7 +270,8 @@ function App({ sb, session, access, onSignOut }) {
     essOpen: false, essPendingId: null, essReason: '',
     folderOpen: false, folderTarget: null, folderInput: '', openFolder: null, folderEmoji: '📁', openPlaylist: null, iconOpen: false, iconTarget: null, plOpen: false, plTarget: null, plInput: '',
     curId: null, curIntent: '', sessionSec: 0, breakLeft: 0, extReason: '', lockReason: 'count', undo: null,
-    day: todayKey, plBusy: {}, checking: false, freshErrs: [], freshAll: false
+    day: todayKey, plBusy: {}, checking: false, freshErrs: [], freshAll: false, autoAdded: 0,
+    favOpen: false, favTarget: null, favCatInput: '', favFilter: 'All', favInput: '', favAdding: false, favMsg: '', favErr: ''
   }));
   const TH = THEMES[st.theme] || THEMES.plaza;
   const budgetSec = BUDGET_MIN * 60 + st.extraSec;
@@ -284,7 +286,7 @@ function App({ sb, session, access, onSignOut }) {
       if (dead) return;
       if (error) { setSync('error'); cloudReady.current = true; return; }
       const cloud = data && data.data ? hydrate(data.data) : null;
-      const cloudHas = cloud && (cloud.queue.length || cloud.essentials.length || cloud.channels.length || cloud.playlists.length);
+      const cloudHas = cloud && (cloud.queue.length || cloud.essentials.length || cloud.channels.length || cloud.playlists.length || cloud.favs.length);
       cloudReady.current = true;
       if (cloudHas) setSt(s => ({ ...s, ...cloud }));
       else setSt(s => ({ ...s, _pushNow: Date.now() }));
@@ -301,7 +303,7 @@ function App({ sb, session, access, onSignOut }) {
       const { error } = await sb.from(STATE_TABLE).upsert({ user_id: session.user.id, data: snapshot(st), updated_at: new Date().toISOString() });
       setSync(error ? 'error' : 'synced');
     }, 1200);
-  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st.fresh, st.freshOn, st.freshHidden, st._pushNow]);
+  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st.fresh, st.freshOn, st.freshHidden, st.favs, st._pushNow]);
   React.useEffect(() => {
     // New day while the app is open: file yesterday in history and start a fresh budget.
     const rollDay = () => {
@@ -359,7 +361,7 @@ function App({ sb, session, access, onSignOut }) {
   const curIsEss = st.essentials.some(q => q.id === st.curId);
   const intentReady = !!(st.intentChip || st.intentText.trim());
   const fmt = sec => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
-  const headerByTab = { today: TH.sign === 'plain' ? "Today's picks" : "Today's lane", essentials: '★ VIP Lane', channels: 'Your channels', stats: 'Your week', settings: 'Settings' };
+  const headerByTab = { today: TH.sign === 'plain' ? "Today's picks" : "Today's lane", essentials: '★ VIP Lane', channels: 'Your channels', stats: 'Your week', settings: 'Settings', saved: '♥ Your favourites' };
   const last7 = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); const k = localKey(d); return { d, k, h: k === todayKey ? { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents } : st.history[k] }; });
   const week = last7.map(({ d, k, h }) => ({ label: ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()], minutes: h ? h.min : 0, active: k === todayKey }));
   const weekDays = last7.map(x => x.h).filter(Boolean);
@@ -369,9 +371,10 @@ function App({ sb, session, access, onSignOut }) {
   const weekIntents = last7.slice().reverse().flatMap(x => (x.h && x.h.intents) || []);
   const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
   const isLocked = st.videosWatched >= maxVideos || st.usedSec >= budgetSec;
+  const autoWaiting = st.queue.filter(q => q.auto).length;
   const freshOpen = st.fresh.filter(v => !st.queue.some(q => q.vid === v.vid) && !st.freshHidden.includes(v.vid));
   const addPlaylist = async pid => {
-    if (!st.apiKey) { setSt(s => ({ ...s, addErr: 'Playlist links need a free YouTube API key — add yours in Settings.' })); return; }
+    if (!st.apiKey) { setSt(s => ({ ...s, addErr: 'Playlist links need YouTube access set up first. See Settings.' })); return; }
     setSt(s => ({ ...s, adding: true, addErr: '' }));
     try {
       const r = await fetchPlaylist(pid, st.apiKey);
@@ -422,8 +425,14 @@ function App({ sb, session, access, onSignOut }) {
       const seen = new Set();
       const fresh = found.filter(v => !skip.has(v.vid) && !seen.has(v.vid) && seen.add(v.vid))
         .sort((a, b) => Date.parse(b.published) - Date.parse(a.published)).slice(0, FRESH_MAX);
-      return { ...s, checking: false, freshErrs: errs,
-        fresh: ok ? fresh : s.fresh, freshOn: ok ? todayKey : s.freshOn,
+      // Newest first: top up the queue so at most AUTO_MAX of these wait there at once; the rest stay in the pick list.
+      const room = ok ? Math.max(0, AUTO_MAX - s.queue.filter(q => q.auto).length) : 0;
+      const auto = fresh.slice(0, room), t0 = Date.now();
+      const autoQ = auto.map((v, i) => ({ id: t0 + i, vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb, auto: true }));
+      return { ...s, checking: false, freshErrs: errs, autoAdded: auto.length,
+        queue: autoQ.length ? [...autoQ, ...s.queue] : s.queue,
+        freshHidden: auto.length ? [...s.freshHidden.filter(x => !auto.some(v => v.vid === x)), ...auto.map(v => v.vid)].slice(-HIDDEN_MAX) : s.freshHidden,
+        fresh: ok ? fresh.slice(room) : s.fresh, freshOn: ok ? todayKey : s.freshOn,
         channels: s.channels.map(c => cids[c.url] && c.cid !== cids[c.url] ? { ...c, cid: cids[c.url] } : c) };
     });
   };
@@ -462,6 +471,49 @@ function App({ sb, session, access, onSignOut }) {
     const arr = s[u.list].slice(); arr.splice(Math.min(u.index, arr.length), 0, u.item);
     return { ...s, [u.list]: arr, undo: null, ...(u.unhide ? { freshHidden: s.freshHidden.filter(x => x !== u.unhide) } : {}) };
   });
+  // Favourites: videos kept under categories he names, with links he can copy or download.
+  const favOf = v => st.favs.find(f => f.vid === v.vid);
+  const favCats = [...new Set(st.favs.map(f => f.cat))];
+  const flash = msg => { setSt(s => ({ ...s, favMsg: msg })); setTimeout(() => setSt(s => s.favMsg === msg ? { ...s, favMsg: '' } : s), 4000); };
+  const openFav = v => setSt(s => ({ ...s, favOpen: true, favCatInput: '', favTarget: { vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb } }));
+  const saveFav = c => {
+    const cat = String(c || '').trim().slice(0, 40); const t = st.favTarget; if (!cat || !t) return;
+    const was = st.favs.find(f => f.vid === t.vid);
+    setSt(s => ({ ...s, favOpen: false, favTarget: null, favCatInput: '', favFilter: s.favFilter === 'All' || s.favFilter === cat ? s.favFilter : 'All',
+      favs: s.favs.some(f => f.vid === t.vid) ? s.favs.map(f => f.vid === t.vid ? { ...f, cat } : f) : [{ id: Date.now(), ...t, cat, savedAt: s.day }, ...s.favs] }));
+    flash((was ? 'Moved to ' : 'Saved to ') + cat);
+  };
+  const unFav = v => { setSt(s => ({ ...s, favOpen: false, favTarget: null })); removeItem('favs', f => f.vid === v.vid, 'Removed ' + v.title + ' from Saved'); };
+  const addFavLink = async () => {
+    const vid = vidFrom(st.favInput.trim());
+    if (!vid) { setSt(s => ({ ...s, favErr: "That doesn't look like a YouTube video link." })); return; }
+    const known = [...st.favs, ...st.queue, ...st.essentials, ...st.fresh, ...st.playlists.flatMap(p => p.items)].find(x => x.vid === vid);
+    let t = known && { vid, url: known.url, title: known.title, channel: known.channel, thumb: known.thumb };
+    if (!t) {
+      setSt(s => ({ ...s, favAdding: true, favErr: '' }));
+      const url = 'https://www.youtube.com/watch?v=' + vid; let title = 'YouTube video', channel = 'YouTube';
+      try { const r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent(url)); const j = await r.json(); if (j.title) title = j.title; if (j.author_name) channel = j.author_name; } catch (e) {}
+      t = { vid, url, title, channel, thumb: 'https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg' };
+    }
+    setSt(s => ({ ...s, favAdding: false, favErr: '', favInput: '', favOpen: true, favCatInput: '', favTarget: t }));
+  };
+  const shownFavs = st.favFilter === 'All' ? st.favs : st.favs.filter(f => f.cat === st.favFilter);
+  const copyFavs = async () => {
+    const text = shownFavs.map(f => f.url).join('\n'); let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+      try { const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); ok = document.execCommand('copy'); ta.remove(); } catch (e2) {}
+    }
+    flash(ok ? 'Copied ' + shownFavs.length + ' link' + (shownFavs.length === 1 ? '' : 's') + '. Paste them anywhere.' : "Couldn't copy on this device. Try Download instead.");
+  };
+  const downloadFavs = () => {
+    const cell = x => { let v = String(x == null ? '' : x); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+    const rows = [['Category', 'Title', 'Channel', 'Link', 'Saved on'], ...shownFavs.map(f => [f.cat, f.title, f.channel, f.url, f.savedAt])];
+    const blob = new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = 'screentoll-favourites' + (st.favFilter === 'All' ? '' : '-' + st.favFilter.toLowerCase().replace(/[^\w]+/g, '-').replace(/^-|-$/g, '')) + '.csv';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    flash('Downloaded ' + shownFavs.length + ' video' + (shownFavs.length === 1 ? '' : 's') + ' as a spreadsheet file.');
+  };
   const addVideo = async () => {
     const raw = st.videoInput.trim(); const vid = vidFrom(raw); const pid = listFrom(raw);
     if (!vid && pid) return addPlaylist(pid);
@@ -531,6 +583,7 @@ function App({ sb, session, access, onSignOut }) {
     { key: 'today', label: 'Today', icon: ico(<React.Fragment><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M10 9.5v5l4.5-2.5z" fill="currentColor" stroke="none" /></React.Fragment>) },
     { key: 'essentials', label: 'VIP', icon: ico(<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />) },
     { key: 'channels', label: 'Channels', icon: ico(<React.Fragment><path d="M4 6h16M4 12h16M4 18h10" /></React.Fragment>) },
+    { key: 'saved', label: 'Saved', icon: ico(<path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.2a4.2 4.2 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z" />) },
     { key: 'stats', label: 'Stats', icon: ico(<React.Fragment><path d="M5 20V11M12 20V5M19 20v-6" /></React.Fragment>) },
     { key: 'settings', label: 'Settings', icon: ico(<React.Fragment><circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /></React.Fragment>) }
   ];
@@ -590,7 +643,7 @@ function App({ sb, session, access, onSignOut }) {
                 {pl.items.map(v => <VideoCard key={v.id} title={v.title} channel={v.channel} link={v.url} thumb={v.thumb}
                   badge={(pl.newVids || []).includes(v.vid) ? 'New today' : undefined}
                   costLabel="Counts minute-for-minute while you watch" actionLabel={isLocked ? 'Opens at midnight' : TH.pay} actionDisabled={isLocked}
-                  actions={[{ label: st.queue.some(q => q.vid === v.vid) ? 'In queue ✓' : '+ Add to queue', onClick: () => setSt(s => s.queue.some(q => q.vid === v.vid) ? s : { ...s, queue: [{ ...v, id: Date.now() }, ...s.queue] }) }]}
+                  actions={[{ label: st.queue.some(q => q.vid === v.vid) ? 'In queue ✓' : '+ Add to queue', onClick: () => setSt(s => s.queue.some(q => q.vid === v.vid) ? s : { ...s, queue: [{ ...v, id: Date.now() }, ...s.queue] }) }, { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }]}
                   onAction={() => !isLocked && setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, intentChip: null, intentText: '' }))} />)}
                 </div>
               </React.Fragment> : null; })()}
@@ -617,10 +670,10 @@ function App({ sb, session, access, onSignOut }) {
               </div>}
               <div className="st-cards">
               {st.queue.map(v => <VideoCard key={v.id} title={v.title} channel={v.channel} link={v.url} thumb={v.thumb}
-                badge={v.downloaded ? '⬇ On your device' : undefined}
+                badge={[v.auto && 'New from your channels', v.downloaded && '⬇ On your device'].filter(Boolean).join(' · ') || undefined}
                 costLabel="Counts minute-for-minute while you watch"
                 actionLabel={isLocked ? 'Opens at midnight' : TH.pay} actionDisabled={isLocked}
-                actions={[{ label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'queue') }, { label: '★ Move to VIP Lane', onClick: () => setSt(s => ({ ...s, essOpen: true, essPendingId: v.id, essReason: '' })) }, { label: 'Remove', faint: true, onClick: () => removeItem('queue', q => q.id === v.id, 'Removed ' + v.title) }]}
+                actions={[{ label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'queue') }, { label: '★ Move to VIP Lane', onClick: () => setSt(s => ({ ...s, essOpen: true, essPendingId: v.id, essReason: '' })) }, { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }, { label: 'Remove', faint: true, onClick: () => removeItem('queue', q => q.id === v.id, 'Removed ' + v.title) }]}
                 onAction={() => !isLocked && setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, intentChip: null, intentText: '' }))} />)}
               </div>
               {TH.stripes && <div style={{ background: 'var(--surface-card)', borderRadius: 16, padding: '12px 16px', boxShadow: 'var(--shadow-rest)', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -637,7 +690,7 @@ function App({ sb, session, access, onSignOut }) {
               {st.essentials.length > 0 && <div className="st-cards">
               {st.essentials.map(v => <VideoCard key={v.id} title={v.title} channel={v.channel} link={v.url} thumb={v.thumb}
                 badge={'★ VIP · unlimited' + (v.downloaded ? ' · ⬇ on device' : '')} actionLabel={TH.vipWatch} costLabel="Rides free — doesn't touch your budget"
-                actions={[{ label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'essentials') }, { label: 'Remove', faint: true, onClick: () => removeItem('essentials', q => q.id === v.id, 'Removed ' + v.title) }]}
+                actions={[{ label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'essentials') }, { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }, { label: 'Remove', faint: true, onClick: () => removeItem('essentials', q => q.id === v.id, 'Removed ' + v.title) }]}
                 onAction={() => startEssential(v.id)} />)}
               </div>}
               {st.essentials.length === 0 && <InfoBanner dot={false}>The VIP Lane is empty. On the Today tab, tap "★ Move to VIP Lane" under a video — after a lot of thinking.</InfoBanner>}
@@ -648,19 +701,20 @@ function App({ sb, session, access, onSignOut }) {
             <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>Only channels you chose. No trending, no rabbit holes.</div>
             <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', gap: 8 }}>
-                <TextField value={st.channelInput} onChange={e => setSt(s => ({ ...s, channelInput: e.target.value }))} onKeyDown={e => e.key === 'Enter' && addChannel()} placeholder="Paste a channel or video link…" style={{ flex: 1 }} />
+                <TextField value={st.channelInput} onChange={e => setSt(s => ({ ...s, channelInput: e.target.value }))} onKeyDown={e => e.key === 'Enter' && addChannel()} placeholder="Paste a link to the channel, or to one of its videos…" style={{ flex: 1 }} />
                 <Button variant="go" shape="rounded" size="lg" onClick={addChannel}>Add</Button>
               </div>
               {!st.openFolder && st.channels.length > 0 && <div style={{ background: 'var(--surface-card)', borderRadius: 18, padding: 16, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: 'var(--shadow-rest)' }} data-screen-label="New from your channels">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 15, fontWeight: 800, color: T.strong }}>New from your channels{st.fresh.length ? ' · ' + st.fresh.length : ''}</div>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, lineHeight: 1.5 }}>{!st.apiKey ? 'Needs the YouTube key. See Settings.' : st.checking ? 'Checking ' + st.channels.length + ' channel' + (st.channels.length === 1 ? '' : 's') + '…' : (st.freshOn === st.day ? 'Checked today' : st.freshOn ? 'Last checked ' + st.freshOn : 'Not checked yet') + ' · last ' + FRESH_DAYS + ' days · you pick what goes in the queue'}</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, lineHeight: 1.5 }}>{!st.apiKey ? "YouTube access isn't set up yet. See Settings." : st.checking ? 'Checking ' + st.channels.length + ' channel' + (st.channels.length === 1 ? '' : 's') + '…' : (st.freshOn === st.day ? 'Checked today' : st.freshOn ? 'Last checked ' + st.freshOn : 'Not checked yet') + ' · last ' + FRESH_DAYS + ' days'}</div>
                   </div>
                   <Button variant="secondary" shape="rounded" size="sm" disabled={!st.apiKey || st.checking} onClick={checkChannels}>{st.checking ? '…' : '↻ Check now'}</Button>
                 </div>
+                {st.apiKey && <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>The newest ones go into your queue by themselves, with no more than {AUTO_MAX} of them waiting there at a time. Pick from the rest here.{st.autoAdded ? ' Just added ' + st.autoAdded + ' to your queue.' : ''}</div>}
                 {st.freshErrs.length > 0 && <InfoBanner tone="accent" dot={false}>{"Couldn't check " + st.freshErrs.length + ' channel' + (st.freshErrs.length === 1 ? '' : 's') + ': ' + st.freshErrs.slice(0, 3).map(e => e.name + ' (' + e.msg + ')').join('; ') + (st.freshErrs.length > 3 ? '; and ' + (st.freshErrs.length - 3) + ' more' : '')}</InfoBanner>}
-                {st.apiKey && !st.checking && st.freshOn && st.fresh.length === 0 && <div style={{ fontSize: 13, fontWeight: 600, color: T.muted }}>Nothing new in the last {FRESH_DAYS} days.</div>}
+                {st.apiKey && !st.checking && st.freshOn && st.fresh.length === 0 && <div style={{ fontSize: 13, fontWeight: 600, color: T.muted }}>{st.autoAdded ? 'Nothing else new to pick from.' : 'Nothing new in the last ' + FRESH_DAYS + ' days.'}</div>}
                 {(st.freshAll ? st.fresh : st.fresh.slice(0, 5)).map(v => { const inQ = st.queue.some(q => q.vid === v.vid) || st.freshHidden.includes(v.vid); return <div key={v.id} style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                   <a href={v.url} target="_blank" rel="noreferrer" aria-label={'Open ' + v.title + ' on YouTube'} style={{ flexShrink: 0 }}><img src={v.thumb} alt="" loading="lazy" style={{ width: 112, height: 63, objectFit: 'cover', borderRadius: 10, display: 'block', background: 'var(--surface-thumb)' }} /></a>
                   <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -668,6 +722,7 @@ function App({ sb, session, access, onSignOut }) {
                     <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v.channel}{v.published ? ' · ' + ago(v.published) : ''}</div>
                     <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
                       <Button variant={inQ ? 'secondary' : 'go'} shape="rounded" size="sm" disabled={inQ} onClick={() => queueFresh(v)}>{inQ ? 'Added ✓' : '+ Add to queue'}</Button>
+                      <button type="button" onClick={() => openFav(v)} style={{ minHeight: 44, padding: '0 10px', fontSize: 13, fontWeight: 800, color: favOf(v) ? 'var(--accent-text)' : 'var(--text-muted)' }}>{favOf(v) ? '♥ Saved' : '♡ Save'}</button>
                       {!inQ && <button type="button" onClick={() => hideFresh(v)} style={{ minHeight: 44, padding: '0 10px', fontSize: 13, fontWeight: 800, color: 'var(--text-muted)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Hide</button>}
                     </div>
                   </div>
@@ -715,17 +770,52 @@ function App({ sb, session, access, onSignOut }) {
                 </div>
               </div>
               <div style={{ background: 'var(--surface-card)', borderRadius: 18, padding: 16, display: 'flex', flexDirection: 'column', gap: 10, boxShadow: 'var(--shadow-rest)' }}>
-                <div style={{ fontSize: 14, fontWeight: 800, color: T.strong }}>YouTube API key — playlists and channel updates</div>
-                {CFG.YOUTUBE_API_KEY ? <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-text)', lineHeight: 1.5 }}>Key loaded from config.js ✓ Saved playlists refresh once a day, and your channels are checked for new videos when you open the app.</div> : <React.Fragment>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>Free from Google: console.cloud.google.com → new project → enable “YouTube Data API v3” → Credentials → Create API key. Put it in config.js to share it across devices, or paste it here for this device only.</div>
+                <div style={{ fontSize: 14, fontWeight: 800, color: T.strong }}>YouTube access (for playlists and channels)</div>
+                {CFG.YOUTUBE_API_KEY ? <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-text)', lineHeight: 1.5 }}>Set up ✓ Saved playlists refresh once a day, and your channels are checked for new videos when you open the app.</div> : <React.Fragment>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>YouTube lets the app read playlists and channels with a free access key from Google: console.cloud.google.com → new project → turn on “YouTube Data API v3” → Credentials → Create API key. Put it in config.js to use it on every device, or paste it here for this device only.</div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <TextField value={st.keyInput} onChange={e => setSt(s => ({ ...s, keyInput: e.target.value }))} placeholder="AIza…" style={{ flex: 1 }} />
                     <Button variant="go" shape="rounded" size="lg" disabled={!st.keyInput.trim()} onClick={() => setSt(s => ({ ...s, apiKey: s.keyInput.trim(), keyInput: '' }))}>Save</Button>
                   </div>
-                  {st.apiKey && <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-text)' }}>Key saved ✓ — now paste playlist links on the Today tab.</div>}
+                  {st.apiKey && <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-text)' }}>Saved ✓ Now you can paste playlist links on the Today tab.</div>}
                 </React.Fragment>}
               </div>
               <InfoBanner dot={false}>YouTube offers no way for apps to read the downloads inside its own app — mark those videos yourself with “⬇ Mark downloaded” on any card.</InfoBanner>
+            </div>
+          </div>}
+          {st.tab === 'saved' && <div>
+            <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>{st.favs.length ? st.favs.length + ' saved in ' + favCats.length + (favCats.length === 1 ? ' category' : ' categories') + '. Copy or download the links whenever you want.' : 'Keep videos you like here, under categories you name.'}</div>
+            <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <TextField value={st.favInput} onChange={e => setSt(s => ({ ...s, favInput: e.target.value, favErr: '' }))} onKeyDown={e => e.key === 'Enter' && addFavLink()} placeholder="Paste a video link to save…" style={{ flex: 1 }} />
+                <Button variant="go" shape="rounded" size="lg" disabled={!st.favInput.trim() || st.favAdding} onClick={addFavLink}>{st.favAdding ? '…' : 'Save'}</Button>
+              </div>
+              {st.favErr && <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-text)' }}>{st.favErr}</div>}
+              {st.favs.length === 0 && <InfoBanner dot={false}>Nothing saved yet. Tap ♡ Save on any video, or paste a link above, then pick or name a category.</InfoBanner>}
+              {st.favs.length > 0 && <React.Fragment>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {['All', ...favCats].map(c => <Chip key={c} label={c + ' · ' + (c === 'All' ? st.favs.length : st.favs.filter(f => f.cat === c).length)} selected={st.favFilter === c} onClick={() => setSt(s => ({ ...s, favFilter: c }))} />)}
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <Button variant="secondary" shape="rounded" size="sm" disabled={!shownFavs.length} onClick={copyFavs}>⧉ Copy {shownFavs.length} link{shownFavs.length === 1 ? '' : 's'}</Button>
+                  <Button variant="secondary" shape="rounded" size="sm" disabled={!shownFavs.length} onClick={downloadFavs}>⬇ Download as spreadsheet</Button>
+                </div>
+                {st.favMsg && <div role="status" style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-text)' }}>{st.favMsg}</div>}
+                {(st.favFilter === 'All' ? favCats : favCats.filter(c => c === st.favFilter)).map(c => <div key={c} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontSize: 15, fontWeight: 800, color: T.strong, padding: '6px 2px 0' }}>{c} <span style={{ fontSize: 12, fontWeight: 700, color: T.muted }}>{st.favs.filter(f => f.cat === c).length}</span></div>
+                  {st.favs.filter(f => f.cat === c).map(f => <div key={f.vid} style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                    <a href={f.url} target="_blank" rel="noreferrer" aria-label={'Open ' + f.title + ' on YouTube'} style={{ flexShrink: 0 }}><img src={f.thumb} alt="" loading="lazy" style={{ width: 112, height: 63, objectFit: 'cover', borderRadius: 10, display: 'block', background: 'var(--surface-thumb)' }} /></a>
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <a href={f.url} target="_blank" rel="noreferrer" style={{ fontSize: 14, fontWeight: 800, color: T.strong, lineHeight: 1.3, textDecoration: 'none', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{f.title}</a>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.channel}{f.savedAt ? ' · saved ' + f.savedAt : ''}</div>
+                      <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                        <button type="button" onClick={() => openFav(f)} style={{ minHeight: 44, padding: '0 10px 0 0', fontSize: 13, fontWeight: 800, color: 'var(--accent-text)' }}>Move</button>
+                        <button type="button" onClick={() => unFav(f)} style={{ minHeight: 44, padding: '0 10px', fontSize: 13, fontWeight: 800, color: 'var(--text-muted)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Remove</button>
+                      </div>
+                    </div>
+                  </div>)}
+                </div>)}
+              </React.Fragment>}
             </div>
           </div>}
           {st.tab === 'stats' && <div>
@@ -798,6 +888,7 @@ function App({ sb, session, access, onSignOut }) {
         <div style={{ padding: '18px 24px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <Button shape="rounded" size="lg" block onClick={() => finishWatch(true)}>{curIsEss ? "I'm done" : TH.gate === 'none' ? "I'm done — start my water break" : "I'm done — pull into the rest area"}</Button>
           {!curIsEss && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => finishWatch(false)}>Save for later — minutes still counted</Button>}
+          {cur && <Button variant="secondary" shape="rounded" size="md" block onClick={() => openFav(cur)}>{favOf(cur) ? '♥ In your favourites · ' + favOf(cur).cat : '♡ Add to favourites'}</Button>}
         </div>
         <div style={{ marginTop: 'auto', padding: '18px 24px 22px', textAlign: 'center', fontSize: 12, fontWeight: 700, color: 'var(--text-faint-warm)' }}>time on this screen counts toward your toll</div>
         </div>
@@ -913,6 +1004,22 @@ function App({ sb, session, access, onSignOut }) {
           <Button variant="secondary" shape="rounded" size="lg" style={{ flex: 1 }} onClick={() => { const pl = st.playlists.find(p => p.id === st.plTarget); removeItem('playlists', p => p.id === st.plTarget, 'Removed ' + (pl ? pl.title : 'playlist'), s => ({ plOpen: false, plTarget: null, openPlaylist: s.openPlaylist === s.plTarget ? null : s.openPlaylist })); }}>✕ Remove</Button>
           <Button shape="rounded" size="lg" style={{ flex: 2 }} disabled={!listFrom(st.plInput.trim())} onClick={savePlaylistLink}>Save & reload</Button>
         </div>
+      </BottomSheet>
+      <BottomSheet open={st.favOpen} onScrimClick={() => setSt(s => ({ ...s, favOpen: false, favTarget: null }))}>
+        {st.favTarget && (() => { const t = st.favTarget, was = favOf(t); return <React.Fragment>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }} data-screen-label="Save to favourites">
+            <div style={{ fontSize: 19, fontWeight: 800, color: T.strong }}>{was ? '♥ Move to another category' : '♡ Save to favourites'}</div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: T.muted }}>{t.title}</div>
+          </div>
+          {favCats.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {favCats.map(c => <Chip key={c} label={c} selected={!!(was && was.cat === c)} onClick={() => saveFav(c)} />)}
+          </div>}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <TextField value={st.favCatInput} onChange={e => setSt(s => ({ ...s, favCatInput: e.target.value }))} onKeyDown={e => e.key === 'Enter' && saveFav(st.favCatInput)} placeholder={favCats.length ? 'Or a new category…' : 'Name a category, e.g. Recipes'} style={{ flex: 1 }} />
+            <Button variant="go" shape="rounded" size="lg" disabled={!st.favCatInput.trim()} onClick={() => saveFav(st.favCatInput)}>Save</Button>
+          </div>
+          {was && <Button variant="secondary" shape="rounded" size="md" block onClick={() => unFav(t)}>Remove from favourites</Button>}
+        </React.Fragment>; })()}
       </BottomSheet>
       <BottomSheet open={st.folderOpen} onScrimClick={() => setSt(s => ({ ...s, folderOpen: false, folderTarget: null }))}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }} data-screen-label="Folder picker">
