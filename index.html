@@ -49,6 +49,8 @@ a{color:var(--accent-hex)}a:hover{color:var(--accent-hover-hex)}
 <script type="text/babel">
 const { Button, Chip, TextField, TextArea, TabBar, BottomSheet, ThumbPlaceholder, VideoCard, ChannelRow, StatCard, BudgetPill, InfoBanner, CircularTimer, WeekChart } = window.ScreenTollDesignSystem_002990;
 const BUDGET_MIN = 60, MAX_VIDEOS = 2, BREAK_MIN = 5, LS = 'screenToll_v2';
+// A video open for less than this didn't really get watched (often the player failed to load), so it doesn't use a pass.
+const MIN_PASS_SEC = 60;
 const T = { body: 'var(--font-body)', strong: 'var(--text-strong)', muted: 'var(--text-muted)' };
 const THEMES = {
   plaza: { label: 'Highway Plaza', sign: 'plaza', gate: 'arm', lock: 'led', stripes: false, pay: 'Pay toll', payStart: 'Pay toll · Start', vipWatch: 'Watch free' },
@@ -269,7 +271,7 @@ function App({ sb, session, access, onSignOut }) {
     intentOpen: false, pendingId: null, intentChip: null, intentText: '',
     essOpen: false, essPendingId: null, essReason: '',
     folderOpen: false, folderTarget: null, folderInput: '', openFolder: null, folderEmoji: '📁', openPlaylist: null, iconOpen: false, iconTarget: null, plOpen: false, plTarget: null, plInput: '',
-    curId: null, curIntent: '', sessionSec: 0, breakLeft: 0, extReason: '', lockReason: 'count', undo: null,
+    curId: null, curIntent: '', sessionSec: 0, breakLeft: 0, extReason: '', lockReason: 'count', undo: null, notice: '',
     day: todayKey, plBusy: {}, checking: false, freshErrs: [], freshAll: false, autoAdded: 0,
     favOpen: false, favTarget: null, favCatInput: '', favFilter: 'All', favInput: '', favAdding: false, favMsg: '', favErr: ''
   }));
@@ -556,6 +558,7 @@ function App({ sb, session, access, onSignOut }) {
   const finishWatch = countIt => setSt(s => {
     if (curIsEss) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: isLocked ? 'lock' : 'home' };
     if (!countIt) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home' };
+    if (s.sessionSec < MIN_PASS_SEC) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: (s.intents || []).slice(0, -1), notice: 'Open for under a minute, so your pass wasn\'t used. The video is still in your queue.' };
     return { ...s, curId: null, curIntent: '', sessionSec: 0, videosWatched: s.videosWatched + 1, breaksTaken: s.breaksTaken + 1, queue: s.queue.filter(q => q.id !== s.curId), screen: 'break', breakLeft: BREAK_MIN * 60, intentChip: null, intentText: '' };
   });
   const setFolder = f => setSt(s => ({ ...s, folderOpen: false, folderInput: '', folderIcons: f && !s.folderIcons[f] ? { ...s.folderIcons, [f]: s.folderEmoji } : s.folderIcons, openFolder: s.openFolder && !s.channels.some(c => c.folder === s.openFolder && c.url !== s.folderTarget) && f !== s.openFolder ? null : s.openFolder, channels: s.channels.map(c => c.url === s.folderTarget ? { ...c, folder: f || undefined } : c) }));
@@ -664,6 +667,7 @@ function App({ sb, session, access, onSignOut }) {
               {freshOpen.length > 0 && <button type="button" onClick={() => setSt(s => ({ ...s, tab: 'channels', openFolder: null }))} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 48, padding: '10px 16px', borderRadius: 16, background: 'var(--surface-card)', boxShadow: 'var(--shadow-rest)', fontSize: 14, fontWeight: 800, color: T.strong }}>
                 <span>📺 {freshOpen.length} new from your channels</span><span style={{ color: 'var(--accent-text)', whiteSpace: 'nowrap' }}>Pick →</span>
               </button>}
+              {st.notice && <div role="status" onClick={() => setSt(s => ({ ...s, notice: '' }))} style={{ cursor: 'pointer' }}><InfoBanner dot={false}>{st.notice} <b>✕</b></InfoBanner></div>}
               {isLocked && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <InfoBanner tone="accent" dot={false}>{TH.sign === 'plain' ? 'Toll paid for today — the queue unlocks at midnight. ★ VIP Lane stays open.' : '■ LANE CLOSED ■ — toll paid for today; the queue reopens at midnight. ★ VIP Lane stays open.'}</InfoBanner>
                 {st.essentials.length > 0 && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => setSt(s => ({ ...s, tab: 'essentials' }))}>Go to ★ VIP Lane</Button>}
@@ -888,6 +892,7 @@ function App({ sb, session, access, onSignOut }) {
         <div style={{ padding: '18px 24px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <Button shape="rounded" size="lg" block onClick={() => finishWatch(true)}>{curIsEss ? "I'm done" : TH.gate === 'none' ? "I'm done — start my water break" : "I'm done — pull into the rest area"}</Button>
           {!curIsEss && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => finishWatch(false)}>Save for later — minutes still counted</Button>}
+          {!curIsEss && st.sessionSec < MIN_PASS_SEC && <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, textAlign: 'center', lineHeight: 1.5 }}>Video won't play? Leaving within the first minute doesn't use a pass.</div>}
           {cur && <Button variant="secondary" shape="rounded" size="md" block onClick={() => openFav(cur)}>{favOf(cur) ? '♥ In your favourites · ' + favOf(cur).cat : '♡ Add to favourites'}</Button>}
         </div>
         <div style={{ marginTop: 'auto', padding: '18px 24px 22px', textAlign: 'center', fontSize: 12, fontWeight: 700, color: 'var(--text-faint-warm)' }}>time on this screen counts toward your toll</div>
