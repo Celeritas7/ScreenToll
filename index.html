@@ -69,7 +69,7 @@ const listFrom = u => { const m = String(u).match(/[?&]list=([\w-]+)/); return m
 // each channel check costs 1 unit (plus 1 once to look up its channel ID, which is cached).
 const YT = 'https://www.googleapis.com/youtube/v3/';
 const PL_MAX_PAGES = 20;            // up to 1,000 videos per playlist
-const FRESH_DAYS = 14, FRESH_PER_CH = 10, FRESH_MAX = 60, HIDDEN_MAX = 500;
+const FRESH_DAYS = 30, FRESH_PER_CH = 10, FRESH_MAX = 60, HIDDEN_MAX = 500, WATCHED_MAX = 1000;
 const AUTO_MAX = 5;                 // new channel videos waiting in the queue at once
 const QUOTA = ['quotaExceeded', 'dailyLimitExceeded', 'rateLimitExceeded', 'userRateLimitExceeded'];
 const isQuota = e => !!(e && QUOTA.includes(e.reason));
@@ -143,23 +143,25 @@ async function pool(items, n, fn) {
   const worker = async () => { while (!stop && i < items.length) { const k = i++; if (await fn(items[k], k) === false) stop = true; } };
   await Promise.all([...Array(Math.min(n, items.length))].map(worker));
 }
+// Videos he has marked as watched (or finished with "I'm done"). Newest first, so the channel check never offers them again.
+const addWatched = (list, v) => v && v.vid ? [{ vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb, on: todayKey }, ...(list || []).filter(w => w.vid !== v.vid)].slice(0, WATCHED_MAX) : (list || []);
 const ago = iso => { const t = Date.parse(iso); if (!t) return ''; const d = Math.floor((Date.now() - t) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago'; };
 function loadStore() {
   try {
     const d = JSON.parse(localStorage.getItem(LS)) || {};
     const u = (d.usage && d.usage.date === todayKey) ? d.usage : { date: todayKey, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
-    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], ...u, intents: u.intents || [] };
-  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', fresh: [], freshOn: '', freshHidden: [], favs: [], usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
+    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], watched: d.watched || [], freshStats: d.freshStats || null, ...u, intents: u.intents || [] };
+  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', fresh: [], freshOn: '', freshHidden: [], favs: [], watched: [], freshStats: null, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
 }
 const snapshot = st => ({
   queue: st.queue, essentials: st.essentials, channels: st.channels, playlists: st.playlists, folderIcons: st.folderIcons, apiKey: st.apiKey, theme: st.theme,
-  fresh: st.fresh, freshOn: st.freshOn, freshHidden: st.freshHidden, favs: st.favs,
+  fresh: st.fresh, freshOn: st.freshOn, freshHidden: st.freshHidden, favs: st.favs, watched: st.watched, freshStats: st.freshStats,
   usage: { date: todayKey, usedSec: st.usedSec, videosWatched: st.videosWatched, extraSec: st.extraSec, extensionUsed: st.extensionUsed, breaksTaken: st.breaksTaken, intents: st.intents },
   history: { ...st.history, [todayKey]: { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents } }
 });
 const hydrate = d => {
   const u = (d.usage && d.usage.date === todayKey) ? d.usage : { usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
-  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0, intents: u.intents || [] };
+  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], watched: d.watched || [], freshStats: d.freshStats || null, usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0, intents: u.intents || [] };
 };
 const CFG = window.SCREENTOLL_CONFIG || {};
 const ROLES_TABLE = CFG.ROLES_TABLE || 'authentication_mode_user_roles';
@@ -305,7 +307,7 @@ function App({ sb, session, access, onSignOut }) {
       const { error } = await sb.from(STATE_TABLE).upsert({ user_id: session.user.id, data: snapshot(st), updated_at: new Date().toISOString() });
       setSync(error ? 'error' : 'synced');
     }, 1200);
-  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st.fresh, st.freshOn, st.freshHidden, st.favs, st._pushNow]);
+  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st.fresh, st.freshOn, st.freshHidden, st.favs, st.watched, st.freshStats, st._pushNow]);
   React.useEffect(() => {
     // New day while the app is open: file yesterday in history and start a fresh budget.
     const rollDay = () => {
@@ -423,7 +425,11 @@ function App({ sb, session, access, onSignOut }) {
       } catch (e) { errs.push({ name: c.name, msg: e.message }); if (isQuota(e)) return false; }
     });
     setSt(s => {
-      const skip = new Set([...s.freshHidden, ...s.queue.map(q => q.vid), ...s.essentials.map(q => q.vid)]);
+      const inQ = new Set([...s.queue.map(q => q.vid), ...s.essentials.map(q => q.vid)]), done = new Set(s.watched.map(w => w.vid)), hid = new Set(s.freshHidden);
+      const skip = new Set([...inQ, ...done, ...hid]);
+      const all = [...new Map(found.map(v => [v.vid, v])).values()];
+      const tally = { total: all.length, queued: all.filter(v => inQ.has(v.vid)).length, watched: all.filter(v => !inQ.has(v.vid) && done.has(v.vid)).length };
+      tally.removed = all.length - tally.queued - tally.watched - all.filter(v => !skip.has(v.vid)).length;
       const seen = new Set();
       const fresh = found.filter(v => !skip.has(v.vid) && !seen.has(v.vid) && seen.add(v.vid))
         .sort((a, b) => Date.parse(b.published) - Date.parse(a.published)).slice(0, FRESH_MAX);
@@ -433,7 +439,7 @@ function App({ sb, session, access, onSignOut }) {
       const autoQ = auto.map((v, i) => ({ id: t0 + i, vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb, auto: true }));
       return { ...s, checking: false, freshErrs: errs, autoAdded: auto.length,
         queue: autoQ.length ? [...autoQ, ...s.queue] : s.queue,
-        freshHidden: auto.length ? [...s.freshHidden.filter(x => !auto.some(v => v.vid === x)), ...auto.map(v => v.vid)].slice(-HIDDEN_MAX) : s.freshHidden,
+        freshStats: ok ? { ...tally, queued: tally.queued + auto.length } : s.freshStats,
         fresh: ok ? fresh.slice(room) : s.fresh, freshOn: ok ? todayKey : s.freshOn,
         channels: s.channels.map(c => cids[c.url] && c.cid !== cids[c.url] ? { ...c, cid: cids[c.url] } : c) };
     });
@@ -468,12 +474,31 @@ function App({ sb, session, access, onSignOut }) {
     const i = s[list].findIndex(match); if (i < 0) return s;
     return { ...s, ...(extra ? extra(s) : {}), [list]: s[list].filter((_, j) => j !== i), undo: { id: Date.now(), label, list, item: s[list][i], index: i } };
   });
+  // Watched: off the queue and onto the watched list. Removed: off the queue and hidden, so the channel check doesn't bring it back.
+  const markWatched = v => setSt(s => {
+    const i = s.queue.findIndex(q => q.id === v.id); if (i < 0) return s;
+    return { ...s, queue: s.queue.filter((_, j) => j !== i), watched: addWatched(s.watched, v), undo: { id: Date.now(), label: 'Marked watched: ' + v.title, list: 'queue', item: v, index: i, unwatch: v.vid } };
+  });
+  const removeQueued = v => setSt(s => {
+    const i = s.queue.findIndex(q => q.id === v.id); if (i < 0) return s;
+    const hide = !s.freshHidden.includes(v.vid);
+    return { ...s, queue: s.queue.filter((_, j) => j !== i), freshHidden: hide ? [...s.freshHidden, v.vid].slice(-HIDDEN_MAX) : s.freshHidden, undo: { id: Date.now(), label: 'Removed ' + v.title, list: 'queue', item: v, index: i, unhide: hide ? v.vid : null } };
+  });
+  const unwatch = w => setSt(s => ({ ...s, watched: s.watched.filter(x => x.vid !== w.vid), queue: s.queue.some(q => q.vid === w.vid) ? s.queue : [{ id: Date.now(), vid: w.vid, url: w.url, title: w.title, channel: w.channel, thumb: w.thumb }, ...s.queue] }));
   const undoRemove = () => setSt(s => {
     const u = s.undo; if (!u) return s;
     const arr = s[u.list].slice(); arr.splice(Math.min(u.index, arr.length), 0, u.item);
-    return { ...s, [u.list]: arr, undo: null, ...(u.unhide ? { freshHidden: s.freshHidden.filter(x => x !== u.unhide) } : {}) };
+    return { ...s, [u.list]: arr, undo: null, ...(u.unhide ? { freshHidden: s.freshHidden.filter(x => x !== u.unhide) } : {}), ...(u.unwatch ? { watched: s.watched.filter(w => w.vid !== u.unwatch) } : {}) };
   });
   // Favourites: videos kept under categories he names, with links he can copy or download.
+  // What the last channel check saw, so "nothing new" says why.
+  const freshSummary = (() => {
+    const t = st.freshStats;
+    if (!t) return st.autoAdded ? 'Nothing else new to pick from.' : 'Nothing new in the last ' + FRESH_DAYS + ' days.';
+    if (!t.total) return 'No uploads from your channels in the last ' + FRESH_DAYS + ' days.';
+    const parts = [t.queued && t.queued + ' in your queue', t.watched && t.watched + ' watched', t.removed && t.removed + ' removed'].filter(Boolean);
+    return 'Found ' + t.total + ' video' + (t.total === 1 ? '' : 's') + ' from the last ' + FRESH_DAYS + ' days: ' + parts.join(', ') + '. Nothing else new.';
+  })();
   const favOf = v => st.favs.find(f => f.vid === v.vid);
   const favCats = [...new Set(st.favs.map(f => f.cat))];
   const flash = msg => { setSt(s => ({ ...s, favMsg: msg })); setTimeout(() => setSt(s => s.favMsg === msg ? { ...s, favMsg: '' } : s), 4000); };
@@ -559,7 +584,8 @@ function App({ sb, session, access, onSignOut }) {
     if (curIsEss) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: isLocked ? 'lock' : 'home' };
     if (!countIt) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home' };
     if (s.sessionSec < MIN_PASS_SEC) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: (s.intents || []).slice(0, -1), notice: 'Open for under a minute, so your pass wasn\'t used. The video is still in your queue.' };
-    return { ...s, curId: null, curIntent: '', sessionSec: 0, videosWatched: s.videosWatched + 1, breaksTaken: s.breaksTaken + 1, queue: s.queue.filter(q => q.id !== s.curId), screen: 'break', breakLeft: BREAK_MIN * 60, intentChip: null, intentText: '' };
+    const done = s.queue.find(q => q.id === s.curId) || s.playlists.flatMap(p => p.items).find(q => q.id === s.curId);
+    return { ...s, watched: addWatched(s.watched, done), curId: null, curIntent: '', sessionSec: 0, videosWatched: s.videosWatched + 1, breaksTaken: s.breaksTaken + 1, queue: s.queue.filter(q => q.id !== s.curId), screen: 'break', breakLeft: BREAK_MIN * 60, intentChip: null, intentText: '' };
   });
   const setFolder = f => setSt(s => ({ ...s, folderOpen: false, folderInput: '', folderIcons: f && !s.folderIcons[f] ? { ...s.folderIcons, [f]: s.folderEmoji } : s.folderIcons, openFolder: s.openFolder && !s.channels.some(c => c.folder === s.openFolder && c.url !== s.folderTarget) && f !== s.openFolder ? null : s.openFolder, channels: s.channels.map(c => c.url === s.folderTarget ? { ...c, folder: f || undefined } : c) }));
   const fIcon = f => st.folderIcons[f] || '📁';
@@ -677,7 +703,7 @@ function App({ sb, session, access, onSignOut }) {
                 badge={[v.auto && 'New from your channels', v.downloaded && '⬇ On your device'].filter(Boolean).join(' · ') || undefined}
                 costLabel="Counts minute-for-minute while you watch"
                 actionLabel={isLocked ? 'Opens at midnight' : TH.pay} actionDisabled={isLocked}
-                actions={[{ label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'queue') }, { label: '★ Move to VIP Lane', onClick: () => setSt(s => ({ ...s, essOpen: true, essPendingId: v.id, essReason: '' })) }, { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }, { label: 'Remove', faint: true, onClick: () => removeItem('queue', q => q.id === v.id, 'Removed ' + v.title) }]}
+                actions={[{ label: '✓ Watched', onClick: () => markWatched(v) }, { label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'queue') }, { label: '★ Move to VIP Lane', onClick: () => setSt(s => ({ ...s, essOpen: true, essPendingId: v.id, essReason: '' })) }, { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }, { label: 'Remove', faint: true, onClick: () => removeQueued(v) }]}
                 onAction={() => !isLocked && setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, intentChip: null, intentText: '' }))} />)}
               </div>
               {TH.stripes && <div style={{ background: 'var(--surface-card)', borderRadius: 16, padding: '12px 16px', boxShadow: 'var(--shadow-rest)', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -718,7 +744,7 @@ function App({ sb, session, access, onSignOut }) {
                 </div>
                 {st.apiKey && <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>The newest ones go into your queue by themselves, with no more than {AUTO_MAX} of them waiting there at a time. Pick from the rest here.{st.autoAdded ? ' Just added ' + st.autoAdded + ' to your queue.' : ''}</div>}
                 {st.freshErrs.length > 0 && <InfoBanner tone="accent" dot={false}>{"Couldn't check " + st.freshErrs.length + ' channel' + (st.freshErrs.length === 1 ? '' : 's') + ': ' + st.freshErrs.slice(0, 3).map(e => e.name + ' (' + e.msg + ')').join('; ') + (st.freshErrs.length > 3 ? '; and ' + (st.freshErrs.length - 3) + ' more' : '')}</InfoBanner>}
-                {st.apiKey && !st.checking && st.freshOn && st.fresh.length === 0 && <div style={{ fontSize: 13, fontWeight: 600, color: T.muted }}>{st.autoAdded ? 'Nothing else new to pick from.' : 'Nothing new in the last ' + FRESH_DAYS + ' days.'}</div>}
+                {st.apiKey && !st.checking && st.freshOn && st.fresh.length === 0 && <div style={{ fontSize: 13, fontWeight: 600, color: T.muted }}>{freshSummary}</div>}
                 {(st.freshAll ? st.fresh : st.fresh.slice(0, 5)).map(v => { const inQ = st.queue.some(q => q.vid === v.vid) || st.freshHidden.includes(v.vid); return <div key={v.id} style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                   <a href={v.url} target="_blank" rel="noreferrer" aria-label={'Open ' + v.title + ' on YouTube'} style={{ flexShrink: 0 }}><img src={v.thumb} alt="" loading="lazy" style={{ width: 112, height: 63, objectFit: 'cover', borderRadius: 10, display: 'block', background: 'var(--surface-thumb)' }} /></a>
                   <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -838,6 +864,18 @@ function App({ sb, session, access, onSignOut }) {
                   <div style={{ fontSize: 14, fontWeight: 700, color: T.strong }}>{x.t}</div>
                   {x.v && <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.v}</div>}
                 </div>)}
+              </div>
+              <div style={{ background: 'var(--surface-card)', borderRadius: 22, padding: '18px 18px 14px', boxShadow: 'var(--shadow-card)', display: 'flex', flexDirection: 'column', gap: 10 }} data-screen-label="Watched">
+                <div style={{ fontSize: 14, fontWeight: 800, color: T.strong }}>Watched{st.watched.length ? ' · ' + st.watched.length : ''}</div>
+                {st.watched.length === 0 && <div style={{ fontSize: 13, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>Tap "✓ Watched" on a video in your queue, or finish one with "I'm done". New-video checks skip anything listed here.</div>}
+                {(st.watchedAll ? st.watched : st.watched.slice(0, 10)).map((w, i) => <div key={w.vid} style={{ display: 'flex', alignItems: 'center', gap: 10, paddingTop: i ? 10 : 0, borderTop: i ? '1px solid var(--border-hairline)' : 'none' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: T.strong, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.title}</div>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: T.muted }}>{w.channel}{w.on ? ' · ' + w.on : ''}</div>
+                  </div>
+                  <Button variant="secondary" shape="rounded" size="sm" onClick={() => unwatch(w)}>Not watched</Button>
+                </div>)}
+                {st.watched.length > 10 && <Button variant="secondary" shape="rounded" size="sm" onClick={() => setSt(s => ({ ...s, watchedAll: !s.watchedAll }))}>{st.watchedAll ? 'Show fewer' : 'Show all ' + st.watched.length}</Button>}
               </div>
             </div>
           </div>}
