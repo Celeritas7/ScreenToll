@@ -112,6 +112,8 @@ a{color:var(--accent-hex)}a:hover{color:var(--accent-hover-hex)}
 .st-fullbar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left))}
 .st-fullbar>*{display:flex;align-items:center;min-height:52px;padding:0 20px!important;border-radius:14px!important;background:#000!important;color:#fff!important;border:2px solid #fff!important;font:800 18px var(--font-body)!important;white-space:nowrap}
 .st-fullbar>button{pointer-events:auto}
+.st-fullbar{transition:opacity .2s}.st-fullbar.st-hidden{opacity:0}.st-fullbar.st-hidden>button{pointer-events:none}
+.st-fulltap{position:absolute;inset:0}
 .st-fullbar>div{border-color:transparent!important;font-variant-numeric:tabular-nums}
 /* Narrow phones: nothing runs off the right edge */
 .st-frame input{min-width:0}
