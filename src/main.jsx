@@ -6,13 +6,13 @@ import './globals.js';
 import './ds-bundle.js';
 import { merge, mergeMods, stamp, same } from './merge.js';
 const { Button, Chip, TextField, TextArea, TabBar, BottomSheet, ThumbPlaceholder, VideoCard, ChannelRow, StatCard, BudgetPill, InfoBanner, CircularTimer, WeekChart } = window.ScreenTollDesignSystem_002990;
-const BUDGET_MIN = 60, MAX_VIDEOS = 2, BREAK_MIN = 5, LS = 'screenToll_v2';
-// A video open for less than this didn't really get watched (often the player failed to load), so it doesn't use a pass.
-const MIN_PASS_SEC = 60;
-// Daily toll. Weekends get more. Edits in Settings start the next day, so the limit can't be raised to dodge today's lock.
-const LIMITS = { wdMin: BUDGET_MIN, wdPass: MAX_VIDEOS, weMin: 90, wePass: 3 };
+const BUDGET_MIN = 60, BREAK_MIN = 5, LS = 'screenToll_v2';
+// A video open for less than this didn't really get watched (often the player failed to load), so it isn't marked watched.
+const MIN_WATCH_SEC = 60;
+// Daily toll: minutes only, any number of videos. Weekends get more. Edits in Settings start the next day, so the limit can't be raised to dodge today's lock.
+const LIMITS = { wdMin: BUDGET_MIN, weMin: 90 };
 const isWeekendKey = k => { const d = new Date(k + 'T12:00:00'); return d.getDay() === 0 || d.getDay() === 6; };
-const limitsFor = (lim, k) => { const l = { ...LIMITS, ...(lim || {}) }; return isWeekendKey(k) ? { min: l.weMin, pass: l.wePass } : { min: l.wdMin, pass: l.wdPass }; };
+const limitsFor = (lim, k) => { const l = { ...LIMITS, ...(lim || {}) }; return isWeekendKey(k) ? { min: l.weMin } : { min: l.wdMin }; };
 const T = { body: 'var(--font-body)', strong: 'var(--text-strong)', muted: 'var(--text-muted)' };
 const THEMES = {
   plaza: { label: 'Highway Plaza', sign: 'plaza', gate: 'arm', lock: 'led', stripes: false, pay: 'Pay toll', payStart: 'Pay toll · Start', vipWatch: 'Watch free' },
@@ -226,14 +226,13 @@ function App({ sb, session, access, onSignOut }) {
     intentOpen: false, pendingId: null, intentChip: null, intentText: '',
     essOpen: false, essPendingId: null, essReason: '',
     folderOpen: false, folderTarget: null, folderInput: '', openFolder: null, folderEmoji: '📁', openPlaylist: null, iconOpen: false, iconTarget: null, plOpen: false, plTarget: null, plInput: '',
-    curId: null, curIntent: '', sessionSec: 0, extReason: '', lockReason: 'count', undo: null, notice: '',
+    curId: null, curIntent: '', sessionSec: 0, extReason: '', undo: null, notice: '',
     day: todayKey, plBusy: {}, checking: false, freshErrs: [], freshAll: false, autoAdded: 0,
     favOpen: false, favTarget: null, favCatInput: '', favFilter: 'All', favInput: '', favAdding: false, favMsg: '', favErr: ''
   }));
   const TH = THEMES[st.theme] || THEMES.plaza;
   const lim = limitsFor(st.limits, st.day);
   const budgetSec = lim.min * 60 + st.extraSec;
-  const maxVideos = lim.pass + (st.extensionUsed ? 1 : 0);
   // ── Cloud sync. Every save reads the cloud copy, merges it with this device (see merge.js) and writes only if nobody else
   // wrote in between; otherwise it reads and merges again. `base` is the last copy both sides agreed on. `sent` is a save whose
   // answer we never got (app closed, network gone): if its id is in the cloud copy it did arrive, so it isn't counted twice.
@@ -392,16 +391,15 @@ function App({ sb, session, access, onSignOut }) {
           const isEss = s.essentials.some(q => q.id === s.curId);
           if (isEss) return { ...s, sessionSec: s.sessionSec + dt };
           const used = s.usedSec + dt;
-          if (used >= bud) return { ...s, usedSec: bud, curId: null, curIntent: '', sessionSec: 0, screen: 'lock', lockReason: 'time' };
+          if (used >= bud) return { ...s, usedSec: bud, curId: null, curIntent: '', sessionSec: 0, screen: 'lock' };
           return { ...s, usedSec: used, sessionSec: s.sessionSec + dt };
         }
         if (s.screen === 'break') {
           const left = Math.ceil(((s.breakUntil || 0) - now) / 1000);
           if (left > 0) return left === s.breakLeft ? s : { ...s, breakLeft: left };
-          const maxV = limitsFor(s.limits, s.day).pass + (s.extensionUsed ? 1 : 0);
-          const locked = s.videosWatched >= maxV || s.usedSec >= bud;
-          return { ...s, breakLeft: 0, breakUntil: 0, screen: locked ? 'lock' : 'home', lockReason: s.usedSec >= bud ? 'time' : 'count' };
+          return { ...s, breakLeft: 0, breakUntil: 0, screen: s.usedSec >= bud ? 'lock' : 'home' };
         }
+        if (s.screen === 'lock' && s.usedSec < bud) return { ...s, screen: 'home' };   // minutes were given back, e.g. from another device
         return s;
       });
     }, 1000);
@@ -417,7 +415,6 @@ function App({ sb, session, access, onSignOut }) {
     });
   }, []);
   const minutesLeft = Math.max(0, Math.ceil((budgetSec - st.usedSec) / 60));
-  const videosLeft = Math.max(0, maxVideos - st.videosWatched);
   const cur = st.queue.find(q => q.id === st.curId) || st.essentials.find(q => q.id === st.curId) || st.playlists.flatMap(p => p.items).find(q => q.id === st.curId);
   const curIsEss = st.essentials.some(q => q.id === st.curId);
   const intentReady = !!(st.intentChip || st.intentText.trim());
@@ -431,7 +428,7 @@ function App({ sb, session, access, onSignOut }) {
   const daysUnder = last7.filter(x => x.h && (x.h.min || 0) <= limitsFor(st.limits, x.k).min).length;
   const weekIntents = last7.slice().reverse().flatMap(x => (x.h && x.h.intents) || []);
   const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
-  const isLocked = st.videosWatched >= maxVideos || st.usedSec >= budgetSec;
+  const isLocked = st.usedSec >= budgetSec;
   const autoWaiting = st.queue.filter(q => q.auto).length;
   const freshOpen = st.fresh.filter(v => !st.queue.some(q => q.vid === v.vid) && !st.freshHidden.includes(v.vid));
   const addPlaylist = async pid => {
@@ -635,9 +632,15 @@ function App({ sb, session, access, onSignOut }) {
   const [full, setFull] = React.useState(false);
   const fullRef = React.useRef(false);
   const fsNow = () => document.fullscreenElement || document.webkitFullscreenElement;
+  // Exit and the time left hide after 2 s. Taps on YouTube's player never reach this page, so while they are hidden a clear layer
+  // covers the video: the first tap brings them back, and the next one goes to the video.
+  const [bar, setBar] = React.useState(false);
+  const barTimer = React.useRef(null), mouseAt = React.useRef('');
+  const showBar = () => { setBar(true); clearTimeout(barTimer.current); barTimer.current = setTimeout(() => setBar(false), 2000); };
+  const mouseShow = e => { const at = e.screenX + ',' + e.screenY; if (e.pointerType !== 'mouse' || at === mouseAt.current) return; const first = !mouseAt.current; mouseAt.current = at; if (!first) showBar(); };   // browsers also send a move when only the layer changed
   const goFull = async () => {
     const el = playerBox.current; if (!el || fullRef.current) return;
-    fullRef.current = true; setFull(true);
+    fullRef.current = true; setFull(true); mouseAt.current = ''; showBar();
     if (!(history.state && history.state.stFull)) history.pushState({ stFull: true }, '');
     try { await (el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen && el.webkitRequestFullscreen()); } catch (x) {}
     if (!fullRef.current) { if (fsNow()) (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }   // closed again while it was opening
@@ -645,7 +648,7 @@ function App({ sb, session, access, onSignOut }) {
   };
   const leaveFull = () => {
     if (!fullRef.current) return;
-    fullRef.current = false; setFull(false);
+    fullRef.current = false; setFull(false); clearTimeout(barTimer.current);
     try { screen.orientation.unlock(); } catch (x) {}
     if (fsNow()) { try { const r = (document.exitFullscreen || document.webkitExitFullscreen).call(document); if (r && r.catch) r.catch(() => {}); } catch (x) {} }
     if (history.state && history.state.stFull) history.back();   // closed without the back button: take our entry out again
@@ -670,9 +673,9 @@ function App({ sb, session, access, onSignOut }) {
     return { ...s, ...rec, intentOpen: false, screen: 'gate', curId: id, sessionSec: 0 };
   });
   const finishWatch = countIt => setSt(s => {
-    if (curIsEss) return { ...s, watched: s.sessionSec >= MIN_PASS_SEC ? addWatched(s.watched, s.essentials.find(q => q.id === s.curId)) : s.watched, curId: null, curIntent: '', sessionSec: 0, screen: isLocked ? 'lock' : 'home' };
+    if (curIsEss) return { ...s, watched: s.sessionSec >= MIN_WATCH_SEC ? addWatched(s.watched, s.essentials.find(q => q.id === s.curId)) : s.watched, curId: null, curIntent: '', sessionSec: 0, screen: isLocked ? 'lock' : 'home' };
     if (!countIt) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home' };
-    if (s.sessionSec < MIN_PASS_SEC) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: (s.intents || []).slice(0, -1), notice: 'Open for under a minute, so your pass wasn\'t used. The video is still in your queue.' };
+    if (s.sessionSec < MIN_WATCH_SEC) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: (s.intents || []).slice(0, -1), notice: 'Open for under a minute, so it isn\'t marked as watched. The video is still in your queue.' };
     const done = s.queue.find(q => q.id === s.curId) || s.playlists.flatMap(p => p.items).find(q => q.id === s.curId);
     return { ...s, watched: addWatched(s.watched, done), curId: null, curIntent: '', sessionSec: 0, videosWatched: s.videosWatched + 1, breaksTaken: s.breaksTaken + 1, queue: s.queue.filter(q => q.id !== s.curId), screen: 'break', breakLeft: BREAK_MIN * 60, breakUntil: Date.now() + BREAK_MIN * 60000, intentChip: null, intentText: '' };
   });
@@ -716,7 +719,7 @@ function App({ sb, session, access, onSignOut }) {
             </div>
             <div style={{ background: '#000', border: '1px solid #2E2A22', borderRadius: 10, padding: '8px 12px', textAlign: 'right' }}>
               <div style={{ fontFamily: 'monospace', fontSize: 10, fontWeight: 700, color: '#A39C8A', letterSpacing: '0.1em' }}>TOLL BALANCE</div>
-              <div style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 800, color: '#F0B429', textShadow: '0 0 8px rgba(240,180,41,.6)', whiteSpace: 'nowrap' }}>{minutesLeft} MIN · {videosLeft} PASS</div>
+              <div style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 800, color: '#F0B429', textShadow: '0 0 8px rgba(240,180,41,.6)', whiteSpace: 'nowrap' }}>{minutesLeft} MIN LEFT</div>
             </div>
           </React.Fragment>}
           {TH.sign === 'booth' && <React.Fragment>
@@ -726,7 +729,7 @@ function App({ sb, session, access, onSignOut }) {
             </div>
             <div style={{ border: '2px dashed var(--accent-text)', borderRadius: 10, padding: '6px 12px', textAlign: 'center', flexShrink: 0 }}>
               <div style={{ fontSize: 9, fontWeight: 800, color: T.muted, letterSpacing: '0.08em' }}>BALANCE</div>
-              <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--accent-text-deep)', whiteSpace: 'nowrap' }}>{minutesLeft} min · {videosLeft}</div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--accent-text-deep)', whiteSpace: 'nowrap' }}>{minutesLeft} min left</div>
             </div>
           </React.Fragment>}
           {TH.sign === 'plain' && <React.Fragment>
@@ -734,7 +737,7 @@ function App({ sb, session, access, onSignOut }) {
               <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--accent-text)' }}>Screen Toll</div>
               <div style={{ fontSize: 22, fontWeight: 800, color: T.strong }}>{headerByTab[st.tab]}</div>
             </div>
-            <BudgetPill label={minutesLeft + ' min · ' + videosLeft + ' left'} />
+            <BudgetPill label={minutesLeft + ' min left'} />
           </React.Fragment>}
         </div>
         <div className="st-main st-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
@@ -883,21 +886,21 @@ function App({ sb, session, access, onSignOut }) {
                 <Button variant="secondary" shape="rounded" size="lg" onClick={leaveLane}>Sign out</Button>
               </div>
               {(() => { const cur = { ...LIMITS, ...(st.limits || {}) }, next = st.limitsNext ? { ...LIMITS, ...st.limitsNext } : cur;
-                const bump = (k, d, lo, hi) => setSt(s => { const base = { ...LIMITS, ...(s.limits || {}), ...(s.limitsNext || {}) }; const v = Math.min(hi, Math.max(lo, base[k] + d)); const nx = { ...base, [k]: v }; const same = ['wdMin', 'wdPass', 'weMin', 'wePass'].every(x => nx[x] === ({ ...LIMITS, ...(s.limits || {}) })[x]); return { ...s, limitsNext: same ? null : { ...nx, from: s.day } }; });
+                const bump = (k, d, lo, hi) => setSt(s => { const base = { ...LIMITS, ...(s.limits || {}), ...(s.limitsNext || {}) }; const v = Math.min(hi, Math.max(lo, base[k] + d)); const nx = { ...base, [k]: v }; const same = ['wdMin', 'weMin'].every(x => nx[x] === ({ ...LIMITS, ...(s.limits || {}) })[x]); return { ...s, limitsNext: same ? null : { ...nx, from: s.day } }; });
                 const step = (k, d, lo, hi, text, what) => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                   <Button variant="secondary" shape="rounded" size="sm" onClick={() => bump(k, -d, lo, hi)} aria-label={'Fewer ' + what}>−</Button>
                   <div style={{ minWidth: 68, textAlign: 'center', fontSize: 14, fontWeight: 800, color: T.strong, whiteSpace: 'nowrap' }}>{text}</div>
                   <Button variant="secondary" shape="rounded" size="sm" onClick={() => bump(k, d, lo, hi)} aria-label={'More ' + what}>+</Button>
                 </div>;
-                const row = (label, mk, pk) => <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                const row = (label, mk) => <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ fontSize: 13, fontWeight: 800, color: T.muted }}>{label}</div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between' }}>{step(mk, 15, 15, 240, next[mk] + ' min', 'minutes')}{step(pk, 1, 1, 6, next[pk] + ' pass' + (next[pk] === 1 ? '' : 'es'), 'passes')}</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between' }}>{step(mk, 15, 15, 240, next[mk] + ' min', 'minutes')}</div>
                 </div>;
                 return <div style={{ background: 'var(--surface-card)', borderRadius: 18, padding: 16, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: 'var(--shadow-rest)' }} data-screen-label="Daily toll">
                   <div style={{ fontSize: 14, fontWeight: 800, color: T.strong }}>Your daily toll</div>
-                  {row('Mon – Fri', 'wdMin', 'wdPass')}
-                  {row('Sat & Sun', 'weMin', 'wePass')}
-                  <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>{st.limitsNext ? 'Changes start tomorrow. Today stays at ' + lim.min + ' min and ' + lim.pass + ' pass' + (lim.pass === 1 ? '' : 'es') + '.' : 'Today: ' + lim.min + ' min and ' + lim.pass + ' pass' + (lim.pass === 1 ? '' : 'es') + '. Changes start the next day.'}</div>
+                  {row('Mon – Fri', 'wdMin')}
+                  {row('Sat & Sun', 'weMin')}
+                  <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>{st.limitsNext ? 'Changes start tomorrow. Today stays at ' + lim.min + ' min, any number of videos.' : 'Today: ' + lim.min + ' min, any number of videos. Changes start the next day.'}</div>
                 </div>; })()}
               <div style={{ background: 'var(--surface-card)', borderRadius: 18, padding: 16, display: 'flex', flexDirection: 'column', gap: 10, boxShadow: 'var(--shadow-rest)' }}>
                 <div style={{ fontSize: 14, fontWeight: 800, color: T.strong }}>App theme</div>
@@ -1015,8 +1018,9 @@ function App({ sb, session, access, onSignOut }) {
         <div ref={playerBox} className={"st-player" + (full ? " st-full" : "")} style={{ margin: '20px 24px 0', borderRadius: 22, overflow: 'hidden', boxShadow: 'var(--shadow-card)', background: '#000', flexShrink: 0 }}>
           {/* sandbox: no allow-popups or allow-top-navigation, so YouTube's logo and title can't open youtube.com */}
           {cur && cur.vid ? <iframe title="player" onLoad={listenPlayer} src={'https://www.youtube.com/embed/' + cur.vid + '?autoplay=1&fs=0&rel=0&playsinline=1&enablejsapi=1&origin=' + encodeURIComponent(location.origin)} sandbox="allow-scripts allow-same-origin allow-presentation" allow="autoplay; encrypted-media; picture-in-picture" style={{ width: '100%', height: 'auto', aspectRatio: '16 / 9', border: 0, display: 'block' }}></iframe> : <ThumbPlaceholder height={200} dark label="video player" />}
-          {full && <div className="st-fullbar">
-            <button type="button" onClick={leaveFull}>✕ Exit</button>
+          {full && !bar && <div className="st-fulltap" onClick={showBar} onPointerMove={mouseShow}></div>}
+          {full && <div className={"st-fullbar" + (bar ? "" : " st-hidden")}>
+            <button type="button" onClick={leaveFull} onFocus={showBar}>✕ Exit</button>
             <div>{curIsEss ? '★ VIP · uses no minutes' : fmt(Math.max(0, budgetSec - st.usedSec)) + ' left'}</div>
           </div>}
         </div>
@@ -1043,7 +1047,7 @@ function App({ sb, session, access, onSignOut }) {
         <div style={{ padding: '18px 24px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <Button shape="rounded" size="lg" block onClick={() => finishWatch(true)}>{curIsEss ? "I'm done" : TH.gate === 'none' ? "I'm done — start my water break" : "I'm done — pull into the rest area"}</Button>
           {!curIsEss && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => finishWatch(false)}>Save for later — minutes still counted</Button>}
-          {!curIsEss && st.sessionSec < MIN_PASS_SEC && <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, textAlign: 'center', lineHeight: 1.5 }}>Video won't play? Leaving within the first minute doesn't use a pass.</div>}
+          {!curIsEss && st.sessionSec < MIN_WATCH_SEC && <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, textAlign: 'center', lineHeight: 1.5 }}>Video won't play? Leave within the first minute and it stays in your queue.</div>}
           {cur && <Button variant="secondary" shape="rounded" size="md" block onClick={() => openFav(cur)}>{favOf(cur) ? '♥ In your favourites · ' + favOf(cur).cat : '♡ Add to favourites'}</Button>}
         </div>
         <div style={{ marginTop: 'auto', padding: '18px 24px 22px', textAlign: 'center', fontSize: 12, fontWeight: 700, color: 'var(--text-faint-warm)' }}>{curIsEss ? 'VIP videos use no minutes' : 'Minutes count only while the video plays. It pauses when you leave this page or turn the screen off.'}</div>
@@ -1064,7 +1068,7 @@ function App({ sb, session, access, onSignOut }) {
           <Stripe h={16} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: 28, fontWeight: 800, color: T.strong, lineHeight: 1.2 }}>Toll paid. Barrier's down.</div>
-            <div style={{ fontSize: 15, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>{st.lockReason === 'time' ? 'Your ' + lim.min + ' minutes are used up.' : "You've used your " + maxVideos + ' passes.'} Nicely done — you watched what you came for. The gate lifts at midnight.</div>
+            <div style={{ fontSize: 15, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>Your {budgetSec / 60} minutes are used up. Nicely done — you watched what you came for. The gate lifts at midnight.</div>
           </div>
           <div style={{ background: '#000', borderRadius: 12, padding: '12px 16px', border: '1px solid #2E2A22', fontFamily: 'monospace', fontSize: 11, color: '#F0B429', lineHeight: 1.9, animation: 'printDown 1s ease' }}>TODAY'S RECEIPT<br/>VIDEOS ......... {st.videosWatched}<br/>MINUTES ....... {Math.round(st.usedSec / 60)}<br/>REST STOPS ..... {st.breaksTaken}<br/>STATUS ... PAID IN FULL</div>
         </React.Fragment>}
@@ -1080,13 +1084,13 @@ function App({ sb, session, access, onSignOut }) {
           <Stripe h={16} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: 28, fontWeight: 800, color: T.strong, lineHeight: 1.2 }}>Toll paid. Gate's down for today.</div>
-            <div style={{ fontSize: 15, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>{st.lockReason === 'time' ? 'Your ' + lim.min + ' minutes are used up.' : "You've watched your " + maxVideos + ' videos.'} {Math.round(st.usedSec / 60)} honest minutes. The barrier lifts tomorrow.</div>
+            <div style={{ fontSize: 15, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>Your {budgetSec / 60} minutes are used up. {Math.round(st.usedSec / 60)} honest minutes. The barrier lifts tomorrow.</div>
           </div>
           <Stripe h={16} />
         </React.Fragment>}
         {TH.lock === 'plain' && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ fontSize: 30, fontWeight: 800, color: T.strong, lineHeight: 1.2 }}>Toll paid for today.</div>
-          <div style={{ fontSize: 15, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>{st.lockReason === 'time' ? 'Your ' + lim.min + ' minutes are used up.' : "You've watched your " + maxVideos + ' videos.'} Nicely done — you watched what you came for. Unlocks tomorrow.</div>
+          <div style={{ fontSize: 15, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>Your {budgetSec / 60} minutes are used up. Nicely done — you watched what you came for. Unlocks tomorrow.</div>
         </div>}
         {st.essentials.length > 0 && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
