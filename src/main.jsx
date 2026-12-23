@@ -357,33 +357,53 @@ function App({ sb, session, access, onSignOut }) {
     const t = setTimeout(() => setSt(s => s.undo && s.undo.id === id ? { ...s, undo: null } : s), 6000);
     return () => clearTimeout(t);
   }, [st.undo && st.undo.id]);
-  // Player state from the YouTube embed (enablejsapi). null = not heard yet; if the player never reports, time on screen counts instead.
-  const playing = React.useRef(null), lastTick = React.useRef(Date.now());
+  // What the YouTube player last said (enablejsapi). Time counts only while it says it is playing, so a stuck video costs nothing.
+  const playing = React.useRef(false), heard = React.useRef(false), playerVid = React.useRef(''), lastTick = React.useRef(Date.now());
+  const [player, setPlayer] = React.useState({});   // for the screen: on = playing now, started = has played, slow = not started after 8 s, error, other = a suggested video was stopped
+  const playerSay = x => setPlayer(p => Object.keys(x).every(k => p[k] === x[k]) ? p : { ...p, ...x });
+  const tellPlayer = (func, args) => { const f = playerBox.current && playerBox.current.querySelector('iframe'); if (f) f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args: args || '', id: 'st', channel: 'widget' }), 'https://www.youtube.com'); };
   React.useEffect(() => {
     const onMsg = e => {
       if (!/^https:\/\/www\.youtube(-nocookie)?\.com$/.test(e.origin)) return;
+      const f = playerBox.current && playerBox.current.querySelector('iframe'); if (!f || e.source !== f.contentWindow) return;
       let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (x) { return; }
-      const ps = d && (d.event === 'onStateChange' ? d.info : d.event === 'infoDelivery' && d.info && typeof d.info.playerState === 'number' ? d.info.playerState : undefined);
-      if (typeof ps === 'number') { playing.current = ps === 1; if (ps === 1) pauseIfHidden(); }
+      if (!d) return;
+      heard.current = true;
+      if (d.event === 'onError') { playing.current = false; playerSay({ on: false, error: true }); return; }
+      const info = d.info && typeof d.info === 'object' ? d.info : {}, vid = info.videoData && info.videoData.video_id;
+      // YouTube's suggestions can start another video in the same player. Put ours back, stopped.
+      if (vid && !playerVid.current) playerVid.current = vid;
+      if (vid && vid !== playerVid.current) { playing.current = false; tellPlayer('cueVideoById', [playerVid.current]); playerSay({ on: false, other: true }); return; }
+      const ps = d.event === 'onStateChange' ? d.info : info.playerState;
+      if (typeof ps === 'number') {
+        playing.current = ps === 1;
+        playerSay(ps === 1 ? { on: true, started: true, error: false, other: false } : { on: false });
+        if (ps === 1) pauseIfHidden();
+      }
     };
     // Page hidden (screen off, other app, other tab, picture-in-picture outside the app): pause the video, because phones freeze
     // our clock there and the minutes can't be charged. Also catches Play pressed in the small window. VIP videos are free, so they go on.
     const pauseIfHidden = () => {
-      const s = stRef.current, f = playerBox.current && playerBox.current.querySelector('iframe');
-      if (document.visibilityState !== 'hidden' || !f || s.screen !== 'watch' || s.essentials.some(q => q.id === s.curId)) return;
-      f.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'pauseVideo', args: '', id: 'st', channel: 'widget' }), 'https://www.youtube.com');
+      const s = stRef.current;
+      if (document.visibilityState !== 'hidden' || s.screen !== 'watch' || s.essentials.some(q => q.id === s.curId)) return;
+      tellPlayer('pauseVideo');
     };
     const onHide = () => [0, 500, 1500, 3500].forEach(ms => ms ? setTimeout(pauseIfHidden, ms) : pauseIfHidden());   // again, in case the player was still loading
     window.addEventListener('message', onMsg); document.addEventListener('visibilitychange', onHide);
     return () => { window.removeEventListener('message', onMsg); document.removeEventListener('visibilitychange', onHide); };
   }, []);
-  React.useEffect(() => { playing.current = null; }, [st.curId]);
+  React.useEffect(() => { playing.current = false; heard.current = false; playerVid.current = ''; setPlayer({}); }, [st.curId]);
+  React.useEffect(() => {
+    if (st.screen !== 'watch') return;
+    const t = setTimeout(() => playerSay({ slow: true }), 8000);
+    return () => clearTimeout(t);
+  }, [st.screen, st.curId]);
   // Limits edited on an earlier day take over once that day is past (also when the app was closed overnight).
   React.useEffect(() => { if (st.limitsNext && st.limitsNext.from && st.limitsNext.from < st.day) setSt(s => s.limitsNext ? { ...s, limits: s.limitsNext, limitsNext: null } : s); }, [st.day, st.limitsNext && st.limitsNext.from]);
   React.useEffect(() => {
     const t = setInterval(() => {
       const now = Date.now(), dt = Math.min(2, Math.max(0, (now - lastTick.current) / 1000)); lastTick.current = now;
-      const counts = document.visibilityState === 'visible' && playing.current !== false;
+      const counts = document.visibilityState === 'visible' && playing.current;
       setSt(s => {
         const bud = limitsFor(s.limits, s.day).min * 60 + s.extraSec;
         if (s.screen === 'watch') {
@@ -417,6 +437,9 @@ function App({ sb, session, access, onSignOut }) {
   const minutesLeft = Math.max(0, Math.ceil((budgetSec - st.usedSec) / 60));
   const cur = st.queue.find(q => q.id === st.curId) || st.essentials.find(q => q.id === st.curId) || st.playlists.flatMap(p => p.items).find(q => q.id === st.curId);
   const curIsEss = st.essentials.some(q => q.id === st.curId);
+  const playerNote = player.other ? 'Suggested videos don\'t play here. To watch one, add it to your queue.'
+    : player.error ? 'YouTube can\'t play this video here.' + (curIsEss ? '' : ' No minutes are being used.')
+    : player.slow && !player.started ? 'Video isn\'t playing.' + (curIsEss ? '' : ' No minutes used.') : '';
   const intentReady = !!(st.intentChip || st.intentText.trim());
   const fmt = sec => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
   const headerByTab = { today: TH.sign === 'plain' ? "Today's picks" : "Today's lane", essentials: '★ VIP Lane', channels: 'Your channels', stats: 'Your week', settings: 'Settings', saved: '♥ Your favourites' };
@@ -623,9 +646,13 @@ function App({ sb, session, access, onSignOut }) {
     }
     setSt(s => s.channels.some(c => c.url === url) ? s : ({ ...s, channels: [{ name, topic: 'Added ' + todayKey, url }, ...s.channels] }));
   };
-  // Ask the embed to send play/pause events; retried because the player inside the iframe starts a moment after load.
+  // Ask the embed to send play/pause events, until it answers: on a slow phone the player starts long after the frame has loaded.
   const playerBox = React.useRef(null);
-  const listenPlayer = e => { const w = e.target.contentWindow; [0, 500, 1500, 3000].forEach(ms => setTimeout(() => { try { w.postMessage(JSON.stringify({ event: 'listening', id: 'st', channel: 'widget' }), 'https://www.youtube.com'); } catch (x) {} }, ms)); };
+  const listenPlayer = e => {
+    const f = e.target; let n = 0;
+    const ask = () => { if (heard.current || !f.isConnected || n++ > 90) return clearInterval(t); f.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 'st', channel: 'widget' }), 'https://www.youtube.com'); };
+    const t = setInterval(ask, 1000); ask();
+  };
   // ScreenToll's own full screen, so the way out and the meter are always there. YouTube's button is off, and its player isn't allowed
   // to go full screen by itself. Where the browser can't do full screen (iPhone), the player fills the page instead.
   // Opening adds a history entry: Android's back button then closes full screen instead of leaving the app.
@@ -1025,6 +1052,7 @@ function App({ sb, session, access, onSignOut }) {
           </div>}
         </div>
         {cur && cur.vid && <div style={{ margin: '10px 24px 0', display: 'flex', justifyContent: 'flex-end' }}><Button variant="secondary" shape="rounded" size="sm" onClick={goFull}>⛶ Full screen</Button></div>}
+        {playerNote && <div role="status" style={{ margin: '10px 24px 0', background: 'var(--accent-tint)', borderRadius: 14, padding: '10px 14px', fontSize: 14, fontWeight: 700, color: T.strong, lineHeight: 1.4 }}>{playerNote}</div>}
         {!curIsEss && st.curIntent && <div style={{ margin: '14px 24px 0', background: 'var(--accent-tint)', borderRadius: 14, padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 2 }}>
           <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: 'var(--accent-text-deep)' }}>YOU CAME HERE TO</div>
           <div style={{ fontSize: 15, fontWeight: 800, color: T.strong }}>{st.curIntent}</div>
@@ -1032,12 +1060,11 @@ function App({ sb, session, access, onSignOut }) {
         <div style={{ padding: '16px 24px 0', display: 'flex', flexDirection: 'column', gap: 4 }}>
           <div style={{ fontSize: 17, fontWeight: 800, color: T.strong, lineHeight: 1.3 }}>{cur ? cur.title : ''}</div>
           <div style={{ fontSize: 13, fontWeight: 700, color: T.muted }}>{cur ? cur.channel : ''}</div>
-          {cur && cur.url && <a href={cur.url} target="_blank" rel="noreferrer" style={{ fontSize: 12, fontWeight: 700, textDecoration: 'none' }}>{cur.url.replace(/^https?:\/\/(www\.)?/, '')} ↗</a>}
         </div>
         <div style={{ margin: '18px 24px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--surface-card)', borderRadius: 16, padding: '12px 16px', boxShadow: 'var(--shadow-rest)' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, letterSpacing: '0.06em' }}>{curIsEss ? '★ VIP — RIDES FREE' : TH.gate === 'none' ? 'This session' : 'METER RUNNING'}</div>
-            <div style={{ fontFamily: 'monospace', fontSize: 18, fontWeight: 800, color: T.strong, animation: curIsEss || TH.gate === 'none' ? 'none' : 'blinkLed 1.6s infinite' }}>{fmt(st.sessionSec)}</div>
+            <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, letterSpacing: '0.06em' }}>{curIsEss ? '★ VIP — RIDES FREE' : TH.gate === 'none' ? 'This session' : player.on ? 'METER RUNNING' : 'METER STOPPED'}</div>
+            <div style={{ fontFamily: 'monospace', fontSize: 18, fontWeight: 800, color: T.strong, animation: curIsEss || !player.on || TH.gate === 'none' ? 'none' : 'blinkLed 1.6s infinite' }}>{fmt(st.sessionSec)}</div>
           </div>
           {!curIsEss && <div style={{ display: 'flex', flexDirection: 'column', gap: 2, textAlign: 'right' }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, letterSpacing: '0.06em' }}>{TH.gate === 'none' ? 'Budget left' : 'BALANCE LEFT'}</div>
