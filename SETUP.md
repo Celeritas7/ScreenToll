@@ -1,17 +1,16 @@
 # ScreenToll — setup
 
-Keys live in **`config.js`**, committed to your GitHub repo. Sign-in is **Google**, and access is controlled by rows in your existing `authentication_mode_user_roles` table — no one else can get in, even with a Google account.
+Keys live in **`public/assets/config.js`**, committed to your GitHub repo. Sign-in is **Google**, and access is controlled by rows in your existing `authentication_mode_user_roles` table — no one else can get in, even with a Google account.
 
-## Files to deploy
+## How the site is built
 
-Put these four in the same folder (repo root, or `/docs` for GitHub Pages):
+The code in `src/` is built by [Vite](https://vite.dev) into a ready-made site. `.github/workflows/pages.yml` tests and builds every pull request, and publishes to GitHub Pages when `main` changes.
 
-```
-index.html
-config.js      ← the only file you edit
-styles.css
-_ds_bundle.js
-```
+**One-time setting:** repo **Settings → Pages → Build and deployment → Source: GitHub Actions**. Do this *before* the first merge that includes the workflow. With the old "Deploy from a branch" setting, Pages would publish the unbuilt source and the app would show a blank page.
+
+Run it on your computer with [Node.js](https://nodejs.org) 22 or newer: double-click `run-screen-toll.bat`, or run `npm ci` once and then `npm run dev`. Tests: `npm test`.
+
+`public/` is copied to the site unchanged, so `public/assets/config.js` is served at `assets/config.js` and read each time the page opens.
 
 ## 1. Fill in config.js
 
@@ -81,6 +80,6 @@ Also set **Authentication → Sign In / Providers → Email → Allow new users 
 
 ## What syncs
 
-Queue, VIP Lane, channels and folder icons, playlists, watch history, budget usage and theme — one JSON row per user, pushed ~1 second after every change. Settings shows a live `SYNCED / SAVING… / SYNC FAILED` indicator, the signed-in email and role, and a **Sign out** button (which also wipes the local copy).
+Queue, VIP Lane, channels and folder icons, playlists, watch history, budget usage and theme — one JSON row per user, saved about 1 second after a change (every 10 seconds while a video plays). Each save first reads the cloud copy and merges it, so changes from two devices are both kept: additions and deletions from both sides count, and if both changed the same thing the later edit wins. Settings shows a live `SYNCED / SAVING… / SYNC FAILED` indicator, the signed-in email and role, and a **Sign out** button (which also wipes the local copy).
 
 You already have `ScreenToll_queue`, `ScreenToll_settings` and `ScreenToll_watch_sessions` tables in this project. The app doesn't use them — tell me their columns if you'd rather sync into those than the single JSON row.

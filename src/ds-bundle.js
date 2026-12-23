@@ -986,38 +986,6 @@ function TabBar({
 Object.assign(__ds_scope, { TabBar });
 })(); } catch (e) { __ds_ns.__errors.push({ path: "components/navigation/TabBar.jsx", error: String((e && e.message) || e) }); }
 
-// export/config.js
-try { (() => {
-// ScreenToll configuration — commit this file to your GitHub repo.
-// Both Supabase values are public-safe: row-level security and the operator
-// list decide who gets in, not secrecy. Keep the YouTube key restricted by
-// website in Google Cloud so only your own origins can spend its quota.
-window.SCREENTOLL_CONFIG = {
-  SUPABASE_URL: 'https://wylxvmkcrexwfpjpbhyy.supabase.co',
-  SUPABASE_ANON_KEY: 'sb_publishable_e3pDOuxIdstaC7s0a680kQ_R10TrAyv',
-  YOUTUBE_API_KEY: 'AIzaSyD84H8ZcbLNgEQ-6ggzP9D2ksVEnvTsFVk',
-  // Optional — change only if your tables are named differently.
-  ROLES_TABLE: 'authentication_mode_user_roles',
-  STATE_TABLE: 'screen_toll_state'
-};
-})(); } catch (e) { __ds_ns.__errors.push({ path: "export/config.js", error: String((e && e.message) || e) }); }
-
-// ui_kits/screen-toll-app/config.js
-try { (() => {
-// ScreenToll configuration — commit this file to your GitHub repo.
-// Both values below are public-safe: Supabase row-level security and the
-// operator list decide who gets in, not secrecy. Restrict the YouTube key
-// by HTTP referrer in Google Cloud so only your site can spend its quota.
-window.SCREENTOLL_CONFIG = {
-  SUPABASE_URL: '',
-  SUPABASE_ANON_KEY: '',
-  YOUTUBE_API_KEY: '',
-  // Optional — change only if your tables are named differently.
-  ROLES_TABLE: 'authentication_mode_user_roles',
-  STATE_TABLE: 'screen_toll_state'
-};
-})(); } catch (e) { __ds_ns.__errors.push({ path: "ui_kits/screen-toll-app/config.js", error: String((e && e.message) || e) }); }
-
 __ds_ns.Button = __ds_scope.Button;
 
 __ds_ns.Chip = __ds_scope.Chip;
