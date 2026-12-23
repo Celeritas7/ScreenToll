@@ -151,9 +151,10 @@ async function pool(items, n, fn) {
 // Videos he has marked as watched (or finished with "I'm done"). Newest first, so the channel check never offers them again.
 const addWatched = (list, v) => v && v.vid ? [{ vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb, on: todayKey }, ...(list || []).filter(w => w.vid !== v.vid)].slice(0, WATCHED_MAX) : (list || []);
 const ago = iso => { const t = Date.parse(iso); if (!t) return ''; const d = Math.floor((Date.now() - t) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago'; };
-function loadStore() {
+function loadStore(uid) {
   try {
-    const d = JSON.parse(localStorage.getItem(LS)) || {};
+    let d = JSON.parse(localStorage.getItem(LS)) || {};
+    if (uid && d.uid && d.uid !== uid) d = {};   // another account's copy on this device
     const u = (d.usage && d.usage.date === todayKey) ? d.usage : { date: todayKey, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
     return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], watched: d.watched || [], freshStats: d.freshStats || null, limits: d.limits || null, limitsNext: d.limitsNext || null, ...u, intents: u.intents || [] };
   } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', fresh: [], freshOn: '', freshHidden: [], favs: [], watched: [], freshStats: null, limits: null, limitsNext: null, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
@@ -273,12 +274,12 @@ function LoginScreen({ sb, theme }) {
 }
 function App({ sb, session, access, onSignOut }) {
   const [st, setSt] = React.useState(() => ({
-    tab: 'today', ...(() => { const d = loadStore(); return { ...d, screen: d.breakUntil > Date.now() ? 'break' : 'home', breakLeft: Math.max(0, Math.ceil(((d.breakUntil || 0) - Date.now()) / 1000)) }; })(),
+    tab: 'today', ...(() => { const d = loadStore(session.user.id); return { ...d, screen: d.breakUntil > Date.now() ? 'break' : 'home', breakLeft: Math.max(0, Math.ceil(((d.breakUntil || 0) - Date.now()) / 1000)) }; })(),
     videoInput: '', adding: false, addErr: '', channelInput: '', keyInput: '',
     intentOpen: false, pendingId: null, intentChip: null, intentText: '',
     essOpen: false, essPendingId: null, essReason: '',
     folderOpen: false, folderTarget: null, folderInput: '', openFolder: null, folderEmoji: '📁', openPlaylist: null, iconOpen: false, iconTarget: null, plOpen: false, plTarget: null, plInput: '',
-    curId: null, curIntent: '', sessionSec: 0, breakLeft: 0, extReason: '', lockReason: 'count', undo: null, notice: '',
+    curId: null, curIntent: '', sessionSec: 0, extReason: '', lockReason: 'count', undo: null, notice: '',
     day: todayKey, plBusy: {}, checking: false, freshErrs: [], freshAll: false, autoAdded: 0,
     favOpen: false, favTarget: null, favCatInput: '', favFilter: 'All', favInput: '', favAdding: false, favMsg: '', favErr: ''
   }));
@@ -286,41 +287,85 @@ function App({ sb, session, access, onSignOut }) {
   const lim = limitsFor(st.limits, st.day);
   const budgetSec = lim.min * 60 + st.extraSec;
   const maxVideos = lim.pass + (st.extensionUsed ? 1 : 0);
-  const cloudReady = React.useRef(false);
-  const pushT = React.useRef(null);
+  // ── Cloud sync. Each saved copy carries `at` (when it last changed). This device also remembers `base` (the cloud copy it
+  // started from) and `dirty` (changes the cloud hasn't got yet), so closing the app mid-video or losing the network loses nothing.
   const [sync, setSync] = React.useState('loading');
-  React.useEffect(() => {
-    let dead = false;
-    (async () => {
-      const { data, error } = await sb.from(STATE_TABLE).select('data').eq('user_id', session.user.id).maybeSingle();
-      if (dead) return;
-      if (error) { setSync('error'); cloudReady.current = true; return; }
-      const cloud = data && data.data ? hydrate(data.data) : null;
-      const cloudHas = cloud && (cloud.queue.length || cloud.essentials.length || cloud.channels.length || cloud.playlists.length || cloud.favs.length);
-      cloudReady.current = true;
-      if (cloudHas) setSt(s => ({ ...s, ...cloud, ...(cloud.breakUntil > Date.now() && s.screen === 'home' ? { screen: 'break', breakLeft: Math.ceil((cloud.breakUntil - Date.now()) / 1000) } : {}) }));
-      else setSt(s => ({ ...s, _pushNow: Date.now() }));
+  const stRef = React.useRef(st); stRef.current = st;
+  const C = React.useRef(null);
+  if (!C.current) {
+    let d = {}; try { d = JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) {}
+    if (d.uid && d.uid !== session.user.id) d = {};
+    C.current = { at: d.at || 0, base: d.base || 0, dirty: !!d.dirty, ready: false, dead: false, last: null, adopt: null, quiet: false, timer: null, since: 0, line: Promise.resolve() };
+  }
+  const saveLocal = () => { const c = C.current; try { localStorage.setItem(LS, JSON.stringify({ ...snapshot(stRef.current), at: c.at, base: c.base, dirty: c.dirty, uid: session.user.id })); } catch (e) {} };
+  // One request at a time, so an old read can never land after a newer write.
+  const inLine = fn => { const c = C.current; c.line = c.line.then(() => c.dead ? undefined : fn()).catch(() => { if (!c.dead) setSync('error'); }); return c.line; };
+  const push = () => { const c = C.current; clearTimeout(c.timer); c.timer = null; return inLine(async () => {
+    if (!c.ready || !c.dirty) return;
+    const at = c.at;
+    const { error } = await sb.from(STATE_TABLE).upsert({ user_id: session.user.id, data: { ...snapshot(stRef.current), at }, updated_at: new Date().toISOString() });
+    if (c.dead) return;
+    if (error) { setSync('error'); return; }
+    c.base = at; c.since = 0; if (c.at === at) c.dirty = false;
+    saveLocal(); setSync(c.dirty ? 'saving' : 'synced');
+  }); };
+  const pull = () => inLine(async () => {
+    const c = C.current;
+    if (c.ready && ['watch', 'gate'].includes(stRef.current.screen)) return;
+    const { data, error } = await sb.from(STATE_TABLE).select('data').eq('user_id', session.user.id).maybeSingle();
+    if (c.dead) return;
+    if (error) { setSync('error'); return; }   // not ready: nothing is written over a cloud copy we haven't seen
+    const raw = data && data.data, cloud = raw ? hydrate(raw) : null, cloudAt = (raw && raw.at) || 0;
+    const cloudHas = cloud && (cloud.queue.length || cloud.essentials.length || cloud.channels.length || cloud.playlists.length || cloud.favs.length || cloudAt);
+    // Unsent changes win if they were made on top of this cloud copy, or later than it. A device that never loaded the cloud always takes the cloud copy.
+    const keepMine = c.dirty && c.base && (cloudAt === c.base || c.at > cloudAt);
+    const busy = c.ready && ['watch', 'gate'].includes(stRef.current.screen);
+    c.ready = true;
+    if (cloudHas && !keepMine && !busy) {
+      c.adopt = cloudAt || 1; c.dirty = false;
+      setSt(s => ({ ...s, ...cloud, ...(cloud.breakUntil > Date.now() && s.screen === 'home' ? { screen: 'break', breakLeft: Math.ceil((cloud.breakUntil - Date.now()) / 1000) } : {}) }));
       setSync('synced');
-    })();
-    return () => { dead = true; };
+    } else if (!cloudHas || c.dirty) {
+      if (!c.dirty) { c.dirty = true; c.at = Date.now(); }
+      setSync('saving'); setTimeout(push, 0);
+    } else setSync('synced');
+  });
+  React.useEffect(() => {
+    const c = C.current; c.dead = false;
+    pull();
+    const wake = () => { if (document.visibilityState === 'visible') pull(); else if (c.dirty) push(); };
+    const leave = () => { if (c.dirty) push(); };
+    const retry = setInterval(() => { if (!c.ready) pull(); else if (c.dirty && !c.timer) push(); }, 15000);
+    document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake); window.addEventListener('online', wake); window.addEventListener('pagehide', leave);
+    return () => { c.dead = true; clearTimeout(c.timer); clearInterval(retry); document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); window.removeEventListener('online', wake); window.removeEventListener('pagehide', leave); };
   }, []);
   React.useEffect(() => {
-    localStorage.setItem(LS, JSON.stringify(snapshot(st)));
-    if (!cloudReady.current) return;
+    const c = C.current, body = JSON.stringify(snapshot(st)), first = c.last === null;
+    if (c.adopt !== null) { c.at = c.base = c.adopt; c.adopt = null; c.last = body; saveLocal(); return; }
+    if (body === c.last) return;
+    c.last = body;
+    if (c.quiet) c.quiet = false;
+    else if (!first) { c.at = Math.max(Date.now(), c.at + 1); c.dirty = true; }
+    saveLocal();
+    if (!c.ready || !c.dirty) return;
     setSync('saving');
-    clearTimeout(pushT.current);
-    pushT.current = setTimeout(async () => {
-      const { error } = await sb.from(STATE_TABLE).upsert({ user_id: session.user.id, data: snapshot(st), updated_at: new Date().toISOString() });
-      setSync(error ? 'error' : 'synced');
-    }, 1200);
-  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st.fresh, st.freshOn, st.freshHidden, st.favs, st.watched, st.freshStats, st.limits, st.limitsNext, st.breakUntil, st._pushNow]);
+    // Wait for a pause in the changes, but never more than 10 s: the meter changes every second while a video plays.
+    const now = Date.now(); if (!c.since) c.since = now;
+    clearTimeout(c.timer); c.timer = setTimeout(push, Math.min(1200, Math.max(0, c.since + 10000 - now)));
+  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st.fresh, st.freshOn, st.freshHidden, st.favs, st.watched, st.freshStats, st.limits, st.limitsNext, st.breakUntil]);
+  // Send anything unsent before the local copy is cleared.
+  const leaveLane = async () => {
+    if (C.current.dirty) await Promise.race([push(), new Promise(r => setTimeout(r, 4000))]);
+    if (C.current.dirty && !window.confirm("Some changes haven't reached the cloud yet. Sign out and lose them?")) return;
+    onSignOut();
+  };
   React.useEffect(() => {
     // New day while the app is open: file yesterday in history and start a fresh budget.
     const rollDay = () => {
       const k = localKey(new Date());
       if (k === todayKey) return;
       const old = todayKey;
-      todayKey = k;
+      todayKey = k; C.current.quiet = true;   // the reset alone must not make a stale tab look newer than the cloud
       setSt(s => ({ ...s, day: k, history: { ...s.history, [old]: { min: Math.round(s.usedSec / 60), vids: s.videosWatched, breaks: s.breaksTaken, intents: s.intents } }, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], extReason: '', breakUntil: 0, screen: s.screen === 'lock' || s.screen === 'break' ? 'home' : s.screen, ...(s.limitsNext ? { limits: s.limitsNext, limitsNext: null } : {}) }));
     };
     const t = setInterval(rollDay, 30000);
@@ -830,7 +875,7 @@ function App({ sb, session, access, onSignOut }) {
                   </div>
                 </div>
                 <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, lineHeight: 1.5, wordBreak: 'break-all' }}>Signed in as {session.user.email}{access && access.role ? ' · ' + access.role : ''}. Your queue, VIP Lane, channels and history live in your Supabase account — open this app anywhere and sign in to find them.</div>
-                <Button variant="secondary" shape="rounded" size="lg" onClick={onSignOut}>Sign out</Button>
+                <Button variant="secondary" shape="rounded" size="lg" onClick={leaveLane}>Sign out</Button>
               </div>
               {(() => { const cur = { ...LIMITS, ...(st.limits || {}) }, next = st.limitsNext ? { ...LIMITS, ...st.limitsNext } : cur;
                 const bump = (k, d, lo, hi) => setSt(s => { const base = { ...LIMITS, ...(s.limits || {}), ...(s.limitsNext || {}) }; const v = Math.min(hi, Math.max(lo, base[k] + d)); const nx = { ...base, [k]: v }; const same = ['wdMin', 'wdPass', 'weMin', 'wePass'].every(x => nx[x] === ({ ...LIMITS, ...(s.limits || {}) })[x]); return { ...s, limitsNext: same ? null : { ...nx, from: s.day } }; });
@@ -1167,7 +1212,7 @@ function Root() {
       setAccess(data || null);
     });
     return () => { dead = true; };
-  }, [sb, session]);
+  }, [sb, session && session.user.id]);   // not on every token refresh: a failed re-check would close the app mid-video
   const signOut = async () => {
     localStorage.removeItem(LS);
     if (sb) await sb.auth.signOut();
