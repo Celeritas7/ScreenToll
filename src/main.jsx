@@ -629,16 +629,35 @@ function App({ sb, session, access, onSignOut }) {
   // Ask the embed to send play/pause events; retried because the player inside the iframe starts a moment after load.
   const playerBox = React.useRef(null);
   const listenPlayer = e => { const w = e.target.contentWindow; [0, 500, 1500, 3000].forEach(ms => setTimeout(() => { try { w.postMessage(JSON.stringify({ event: 'listening', id: 'st', channel: 'widget' }), 'https://www.youtube.com'); } catch (x) {} }, ms)); };
+  // ScreenToll's own full screen, so the way out and the meter are always there. YouTube's button is off, and its player isn't allowed
+  // to go full screen by itself. Where the browser can't do full screen (iPhone), the player fills the page instead.
+  // Opening adds a history entry: Android's back button then closes full screen instead of leaving the app.
+  const [full, setFull] = React.useState(false);
+  const fullRef = React.useRef(false);
+  const fsNow = () => document.fullscreenElement || document.webkitFullscreenElement;
   const goFull = async () => {
-    const el = playerBox.current; if (!el) return;
-    try { await (el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen && el.webkitRequestFullscreen()); } catch (x) { return; }
+    const el = playerBox.current; if (!el || fullRef.current) return;
+    fullRef.current = true; setFull(true);
+    if (!(history.state && history.state.stFull)) history.pushState({ stFull: true }, '');
+    try { await (el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen && el.webkitRequestFullscreen()); } catch (x) {}
+    if (!fullRef.current) { if (fsNow()) (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }   // closed again while it was opening
     try { await screen.orientation.lock('landscape'); } catch (x) {}
   };
+  const leaveFull = () => {
+    if (!fullRef.current) return;
+    fullRef.current = false; setFull(false);
+    try { screen.orientation.unlock(); } catch (x) {}
+    if (fsNow()) { try { const r = (document.exitFullscreen || document.webkitExitFullscreen).call(document); if (r && r.catch) r.catch(() => {}); } catch (x) {} }
+    if (history.state && history.state.stFull) history.back();   // closed without the back button: take our entry out again
+  };
   React.useEffect(() => {
-    const off = () => { if (!document.fullscreenElement) { try { screen.orientation.unlock(); } catch (x) {} } };
-    document.addEventListener('fullscreenchange', off);
-    return () => document.removeEventListener('fullscreenchange', off);
+    const change = () => { if (!fsNow()) leaveFull(); };
+    if (history.state && history.state.stFull) history.back();     // page was reloaded in full screen
+    window.addEventListener('popstate', leaveFull);
+    document.addEventListener('fullscreenchange', change); document.addEventListener('webkitfullscreenchange', change);
+    return () => { window.removeEventListener('popstate', leaveFull); document.removeEventListener('fullscreenchange', change); document.removeEventListener('webkitfullscreenchange', change); };
   }, []);
+  React.useEffect(() => { if (st.screen !== 'watch') leaveFull(); }, [st.screen]);   // out of minutes, or a break started on another device
   const goWatch = id => { setSt(s => ({ ...s, intentOpen: false, screen: 'gate', curId: id, sessionSec: 0 })); setTimeout(() => setSt(s => s.screen === 'gate' ? { ...s, screen: 'watch' } : s), 1500); };
   const startEssential = id => TH.gate === 'none' ? setSt(s => ({ ...s, screen: 'watch', curId: id, sessionSec: 0 })) : goWatch(id);
   const openGate = () => setSt(s => {
@@ -993,8 +1012,13 @@ function App({ sb, session, access, onSignOut }) {
           <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--accent-text-deep)' }}>{minutesLeft} min left today — wrap up soon</div>
         </div>}
         <div className="st-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 900, margin: '0 auto' }}>
-        <div ref={playerBox} className="st-player" style={{ margin: '20px 24px 0', borderRadius: 22, overflow: 'hidden', boxShadow: 'var(--shadow-card)', background: '#000', flexShrink: 0 }}>
-          {cur && cur.vid ? <iframe title="player" onLoad={listenPlayer} src={'https://www.youtube.com/embed/' + cur.vid + '?autoplay=1&rel=0&playsinline=1&enablejsapi=1&origin=' + encodeURIComponent(location.origin)} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen style={{ width: '100%', height: 'auto', aspectRatio: '16 / 9', border: 0, display: 'block' }}></iframe> : <ThumbPlaceholder height={200} dark label="video player" />}
+        <div ref={playerBox} className={"st-player" + (full ? " st-full" : "")} style={{ margin: '20px 24px 0', borderRadius: 22, overflow: 'hidden', boxShadow: 'var(--shadow-card)', background: '#000', flexShrink: 0 }}>
+          {/* sandbox: no allow-popups or allow-top-navigation, so YouTube's logo and title can't open youtube.com */}
+          {cur && cur.vid ? <iframe title="player" onLoad={listenPlayer} src={'https://www.youtube.com/embed/' + cur.vid + '?autoplay=1&fs=0&rel=0&playsinline=1&enablejsapi=1&origin=' + encodeURIComponent(location.origin)} sandbox="allow-scripts allow-same-origin allow-presentation" allow="autoplay; encrypted-media; picture-in-picture" style={{ width: '100%', height: 'auto', aspectRatio: '16 / 9', border: 0, display: 'block' }}></iframe> : <ThumbPlaceholder height={200} dark label="video player" />}
+          {full && <div className="st-fullbar">
+            <button type="button" onClick={leaveFull}>✕ Exit</button>
+            <div>{curIsEss ? '★ VIP · uses no minutes' : fmt(Math.max(0, budgetSec - st.usedSec)) + ' left'}</div>
+          </div>}
         </div>
         {cur && cur.vid && <div style={{ margin: '10px 24px 0', display: 'flex', justifyContent: 'flex-end' }}><Button variant="secondary" shape="rounded" size="sm" onClick={goFull}>⛶ Full screen</Button></div>}
         {!curIsEss && st.curIntent && <div style={{ margin: '14px 24px 0', background: 'var(--accent-tint)', borderRadius: 14, padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 2 }}>
