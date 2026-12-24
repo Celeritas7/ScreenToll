@@ -1,0 +1,71 @@
+// Mood packs: which pack is on now, by hand or by the schedule. Schedule times are always Japan time, whatever the phone's clock is set to.
+export const PACK_KEYS = ['packs', 'packItems', 'packHidden', 'packTimes', 'packAuto', 'packPick'];
+export const LIFT = 'lift';                      // the pack behind the "I'm feeling dull" button; keeps this id when renamed
+const HOUR = 36e5, DAY = 24 * HOUR, JST = 9 * HOUR;   // Japan has no summer time
+export const DEFAULT_PACKS = [
+  { id: 'fitness', icon: '💪', name: 'Fitness', words: 'workout motivation, Reacher workout, Reacher fight scene' },
+  { id: 'cooking', icon: '🍳', name: 'Cooking', words: 'easy dinner recipe, home cooking' },
+  { id: 'focus', icon: '🎯', name: 'Focus', words: 'Tom Cruise edit song, Mission Impossible music video' },
+  { id: 'morning', icon: '🌅', name: 'Morning', words: 'motivational songs, morning motivation music' },
+  { id: LIFT, icon: '🎵', name: 'Mood lift', words: 'feel good songs, happy upbeat songs' }
+];
+export const DEFAULT_TIMES = [
+  { id: 't_morning', pack: 'morning', days: [0, 1, 2, 3, 4, 5, 6], from: '06:00', to: '09:00' },
+  { id: 't_fitness', pack: 'fitness', days: [1, 2, 3, 4, 5], from: '19:00', to: '20:00' },
+  { id: 't_cooking', pack: 'cooking', days: [1, 2, 3, 4, 5], from: '20:00', to: '21:00' }
+];
+// Pack data out of a saved copy. A copy from before packs existed gets the starting packs; packs he deleted stay deleted.
+export const packState = d => ({
+  packs: d.packs || DEFAULT_PACKS, packItems: d.packItems || [], packHidden: d.packHidden || [], packTimes: d.packTimes || (d.packs ? [] : DEFAULT_TIMES),
+  packAuto: d.packAuto !== false, packPick: d.packPick || null
+});
+export const packItemKey = x => x.pack + ':' + (x.vid || 'pl_' + x.pid);
+
+const mins = t => { const m = /^(\d\d):(\d\d)$/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : NaN; };
+// Every run of the schedule around `now`: { pack, start, end } in real time. An end before the start means the next day.
+function runs(packs, times, now, ahead) {
+  const has = new Set(packs.map(p => p.id)), day0 = Math.floor((now + JST) / DAY) * DAY, out = [];
+  for (const t of times) {
+    const a = mins(t.from), b = mins(t.to); if (!has.has(t.pack) || !(a !== b) || isNaN(a) || isNaN(b)) continue;
+    for (let i = -1; i <= ahead; i++) {
+      const d = day0 + i * DAY; if (!(t.days || []).includes(new Date(d).getUTCDay())) continue;
+      out.push({ pack: t.pack, start: d + a * 6e4 - JST, end: d + (b > a ? b : b + 1440) * 6e4 - JST });
+    }
+  }
+  return out;
+}
+// Where two runs overlap, the one that started last counts.
+const at = (rs, now) => { let on = null; for (const r of rs) if (r.start <= now && now < r.end && (!on || r.start >= on.start)) on = r; return on ? on.pack : null; };
+function nextChange(rs, now) {
+  const cur = at(rs, now);
+  for (const e of [...new Set(rs.flatMap(r => [r.start, r.end]))].filter(x => x > now).sort((a, b) => a - b)) if (at(rs, e) !== cur) return e;
+  return 0;
+}
+// { pack: id or null for all videos, until: time or 0, by: 'hand' | 'schedule' | '' }
+export function activePack(s, now) {
+  const p = s.packPick;
+  if (p && (p.pack === null || s.packs.some(x => x.id === p.pack)) && (!s.packAuto || !p.until || now < p.until)) return { pack: p.pack, until: s.packAuto ? p.until || 0 : 0, by: 'hand' };
+  if (!s.packAuto) return { pack: null, until: 0, by: '' };
+  const rs = runs(s.packs, s.packTimes, now, 8), pack = at(rs, now);
+  return { pack, until: pack ? nextChange(rs, now) : 0, by: pack ? 'schedule' : '' };
+}
+// A choice by hand holds until the schedule next changes, but at least an hour, so it isn't undone minutes later.
+export function pickPack(s, id, now) {
+  const next = s.packAuto ? nextChange(runs(s.packs, s.packTimes, now, 8), now) : 0;
+  return { pack: id, until: next ? Math.max(next, now + HOUR) : 0 };
+}
+export const jstTime = ms => new Date(ms + JST).toISOString().slice(11, 16);
+export const jstDay = ms => new Date(ms + JST).toISOString().slice(0, 10);
+
+// Saved videos first, then saved playlists, then what the search words found. Each video once; ones he hid stay out.
+export function packVideos(s, id, found) {
+  const mine = s.packItems.filter(x => x.pack === id), hid = new Set(s.packHidden), seen = new Set(), out = [];
+  const add = (v, from) => { if (seen.has(v.vid) || (from !== 'saved' && hid.has(id + ':' + v.vid))) return; seen.add(v.vid); out.push({ id: 'pk_' + v.vid, vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb, from }); };
+  mine.filter(x => x.vid).forEach(v => add(v, 'saved'));
+  mine.filter(x => x.pid).forEach(p => ((found.pl[p.pid] || {}).items || []).forEach(v => add(v, 'playlist')));
+  const pack = s.packs.find(p => p.id === id), kw = found.kw[id];
+  if (pack && kw && kw.words === searchText(pack.words)) kw.items.forEach(v => add(v, 'found'));
+  return out;
+}
+// "a, b" → "a|b": YouTube reads | as "or", so one search covers all the words.
+export const searchText = words => String(words || '').split(/[,\n]/).map(w => w.trim()).filter(Boolean).join('|');

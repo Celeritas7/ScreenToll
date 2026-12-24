@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import './globals.js';
 import './ds-bundle.js';
 import { merge, mergeMods, stamp, same } from './merge.js';
+import { PACK_KEYS, LIFT, packState, packItemKey, activePack, pickPack, packVideos, searchText, jstTime, jstDay } from './packs.js';
 const { Button, Chip, TextField, TextArea, TabBar, BottomSheet, ThumbPlaceholder, VideoCard, ChannelRow, StatCard, BudgetPill, InfoBanner, CircularTimer, WeekChart } = window.ScreenTollDesignSystem_002990;
 const BUDGET_MIN = 60, BREAK_MIN = 5, LS = 'screenToll_v2';
 // A video open for less than this didn't really get watched (often the player failed to load), so it isn't marked watched.
@@ -101,6 +102,16 @@ async function channelUploads(cid, key) {
     return { vid: v, url: 'https://www.youtube.com/watch?v=' + v, title: sn.title, channel: sn.videoOwnerChannelTitle || sn.channelTitle || 'YouTube', thumb: 'https://i.ytimg.com/vi/' + v + '/hqdefault.jpg', published: (it.contentDetails && it.contentDetails.videoPublishedAt) || sn.publishedAt || '' };
   });
 }
+// Search costs 100 of the key's 10,000 daily units, so each pack is searched once a day on a device and the result is kept there.
+async function searchVideos(q, key) {
+  const j = await ytGet('search?part=snippet&type=video&videoEmbeddable=true&maxResults=50&q=' + encodeURIComponent(q), key);
+  const plain = s => new DOMParser().parseFromString(String(s || ''), 'text/html').documentElement.textContent;   // titles arrive with &amp; and the like
+  return (j.items || []).filter(it => it.id && it.id.videoId && it.snippet && (it.snippet.liveBroadcastContent || 'none') === 'none').map(it => {
+    const v = it.id.videoId; return { vid: v, url: 'https://www.youtube.com/watch?v=' + v, title: plain(it.snippet.title), channel: plain(it.snippet.channelTitle), thumb: 'https://i.ytimg.com/vi/' + v + '/hqdefault.jpg' };
+  });
+}
+const FOUND = 'screenToll_packs';   // device only: today's search results and playlist contents for the packs
+const loadFound = () => { let f; try { f = JSON.parse(localStorage.getItem(FOUND)); } catch (e) {} return { kw: (f && f.kw) || {}, pl: (f && f.pl) || {} }; };
 // Runs fn over items with at most n requests in flight.
 async function pool(items, n, fn) {
   let i = 0, stop = false;
@@ -115,18 +126,19 @@ function loadStore(uid) {
     let d = JSON.parse(localStorage.getItem(LS)) || {};
     if (uid && d.uid && d.uid !== uid) d = {};   // another account's copy on this device
     const u = (d.usage && d.usage.date === todayKey) ? d.usage : { date: todayKey, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
-    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], watched: d.watched || [], freshStats: d.freshStats || null, limits: d.limits || null, limitsNext: d.limitsNext || null, ...u, intents: u.intents || [] };
-  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', fresh: [], freshOn: '', freshHidden: [], favs: [], watched: [], freshStats: null, limits: null, limitsNext: null, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
+    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], watched: d.watched || [], freshStats: d.freshStats || null, limits: d.limits || null, limitsNext: d.limitsNext || null, ...packState(d), ...u, intents: u.intents || [] };
+  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', fresh: [], freshOn: '', freshHidden: [], favs: [], watched: [], freshStats: null, limits: null, limitsNext: null, ...packState({}), usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
 }
 const snapshot = st => ({
   queue: st.queue, essentials: st.essentials, channels: st.channels, playlists: st.playlists, folderIcons: st.folderIcons, apiKey: st.apiKey, theme: st.theme,
   fresh: st.fresh, freshOn: st.freshOn, freshHidden: st.freshHidden, favs: st.favs, watched: st.watched, freshStats: st.freshStats, limits: st.limits, limitsNext: st.limitsNext,
+  ...Object.fromEntries(PACK_KEYS.map(k => [k, st[k]])),
   usage: { date: todayKey, usedSec: st.usedSec, videosWatched: st.videosWatched, extraSec: st.extraSec, extensionUsed: st.extensionUsed, breaksTaken: st.breaksTaken, intents: st.intents, breakUntil: st.breakUntil || 0 },
   history: { ...st.history, [todayKey]: { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents } }
 });
 const hydrate = d => {
   const u = (d.usage && d.usage.date === todayKey) ? d.usage : { usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
-  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], watched: d.watched || [], freshStats: d.freshStats || null, limits: d.limits || null, limitsNext: d.limitsNext || null, usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0, intents: u.intents || [], breakUntil: u.breakUntil || 0 };
+  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], watched: d.watched || [], freshStats: d.freshStats || null, limits: d.limits || null, limitsNext: d.limitsNext || null, ...packState(d), usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0, intents: u.intents || [], breakUntil: u.breakUntil || 0 };
 };
 const CFG = window.SCREENTOLL_CONFIG || {};
 const ROLES_TABLE = CFG.ROLES_TABLE || 'authentication_mode_user_roles';
@@ -230,7 +242,8 @@ function App({ sb, session, access, onSignOut }) {
     folderOpen: false, folderTarget: null, folderInput: '', openFolder: null, folderEmoji: '📁', openPlaylist: null, iconOpen: false, iconTarget: null, plOpen: false, plTarget: null, plInput: '',
     curId: null, curIntent: '', sessionSec: 0, extReason: '', undo: null, notice: '',
     day: todayKey, plBusy: {}, checking: false, freshErrs: [], freshAll: false, autoAdded: 0,
-    favOpen: false, favTarget: null, favCatInput: '', favFilter: 'All', favInput: '', favAdding: false, favMsg: '', favErr: ''
+    favOpen: false, favTarget: null, favCatInput: '', favFilter: 'All', favInput: '', favAdding: false, favMsg: '', favErr: '',
+    pendingItem: null, curItem: null, packOpen: null, packLink: '', packAdding: false, packErr: '', packMsg: '', packWords: '', packShown: 10
   }));
   const TH = THEMES[st.theme] || THEMES.plaza;
   const lim = limitsFor(st.limits, st.day);
@@ -270,7 +283,7 @@ function App({ sb, session, access, onSignOut }) {
     c.prev = snapshot(stRef.current); c.mods = mergeMods(mods, c.mods); c.base = next;
     c.dirty = !same(tidy(c.prev), tidy(next));
   };
-  const hasData = d => ['queue', 'essentials', 'channels', 'playlists', 'favs'].some(k => d[k].length);
+  const hasData = d => ['queue', 'essentials', 'channels', 'playlists', 'favs', 'packItems'].some(k => d[k].length);
   const table = () => sb.from(STATE_TABLE);
   const syncNow = () => {
     const c = C.current; clearTimeout(c.timer); c.timer = null;
@@ -282,13 +295,17 @@ function App({ sb, session, access, onSignOut }) {
         const { data: row, error } = await table().select('data,updated_at').eq('user_id', session.user.id).maybeSingle();
         if (c.dead) return;
         if (error) { setSync('error'); return; }   // nothing is written over a cloud copy we haven't seen
-        const raw = row && row.data && Object.keys(row.data).length ? row.data : null, mine = snapshot(stRef.current), theirs = raw && tidy(raw), theirMods = (raw && raw.mods) || {};
+        let raw = row && row.data && Object.keys(row.data).length ? row.data : null; const mine = snapshot(stRef.current);
+        // Saved by a version from before packs, which drops them. That isn't a deletion: put them back as last known.
+        const noPacks = !!raw && !raw.packs;
+        if (noPacks) { const from = c.base && c.base.packs ? c.base : mine; raw = { ...raw, ...Object.fromEntries(PACK_KEYS.map(k => [k, from[k]])) }; }
+        const theirs = raw && tidy(raw), theirMods = (raw && raw.mods) || {};
         if (c.sent) { if (raw && (raw.saves || []).includes(c.sent.id)) c.base = c.sent.copy; c.sent = null; }
         c.ready = true;
         const next = !theirs ? tidy(mine) : !c.base && !c.dirty && hasData(theirs) ? theirs
           : tidy(merge(c.base && tidy(c.base), tidy(mine), theirs, { myMods: c.mods, theirMods, today: todayKey, hold: playingVid(stRef.current) }));
         const mods = mergeMods(theirMods, c.mods);
-        if (!theirs || !same(next, theirs)) {
+        if (!theirs || noPacks || !same(next, theirs)) {
           const id = Math.random().toString(36).slice(2, 12), stampAt = new Date().toISOString();
           const body = { data: { ...next, mods, saves: [...((raw && raw.saves) || []), id].slice(-20) }, updated_at: stampAt };
           c.sent = { id, copy: mine }; saveLocal();
@@ -331,7 +348,7 @@ function App({ sb, session, access, onSignOut }) {
     // Wait for a pause in the changes, but never more than 10 s: the meter changes every second while a video plays.
     const now = Date.now(); if (!c.since) c.since = now;
     clearTimeout(c.timer); c.timer = setTimeout(syncNow, Math.min(1200, Math.max(0, c.since + 10000 - now)));
-  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st.fresh, st.freshOn, st.freshHidden, st.favs, st.watched, st.freshStats, st.limits, st.limitsNext, st.breakUntil, st.history]);
+  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st.fresh, st.freshOn, st.freshHidden, st.favs, st.watched, st.freshStats, st.limits, st.limitsNext, st.breakUntil, st.history, ...PACK_KEYS.map(k => st[k])]);
   // Send anything unsent before the local copy is cleared.
   const leaveLane = async () => {
     if (C.current.dirty) await Promise.race([syncNow(), new Promise(r => setTimeout(r, 4000))]);
@@ -447,14 +464,14 @@ function App({ sb, session, access, onSignOut }) {
     });
   }, []);
   const minutesLeft = Math.max(0, Math.ceil((budgetSec - st.usedSec) / 60));
-  const cur = st.queue.find(q => q.id === st.curId) || st.essentials.find(q => q.id === st.curId) || st.playlists.flatMap(p => p.items).find(q => q.id === st.curId);
+  const cur = st.queue.find(q => q.id === st.curId) || st.essentials.find(q => q.id === st.curId) || st.playlists.flatMap(p => p.items).find(q => q.id === st.curId) || (st.curItem && st.curItem.id === st.curId ? st.curItem : undefined);
   const curIsEss = st.essentials.some(q => q.id === st.curId);
   const playerNote = player.other ? 'Suggested videos don\'t play here. To watch one, add it to your queue.'
     : player.error ? 'YouTube can\'t play this video here.' + (curIsEss ? '' : ' No minutes are being used.')
     : player.slow && !player.started ? 'Video isn\'t playing.' + (curIsEss ? '' : ' No minutes used.') : '';
   const intentReady = !!(st.intentChip || st.intentText.trim());
   const fmt = sec => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
-  const headerByTab = { today: TH.sign === 'plain' ? "Today's picks" : "Today's lane", essentials: '★ VIP Lane', channels: 'Your channels', stats: 'Your week', settings: 'Settings', saved: '♥ Your favourites' };
+  const headerByTab = { today: TH.sign === 'plain' ? "Today's picks" : "Today's lane", essentials: '★ VIP Lane', channels: 'Your channels', stats: 'Your week', settings: 'Settings', saved: '♥ Your favourites', packs: 'Mood packs' };
   const last7 = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); const k = localKey(d); return { d, k, h: k === todayKey ? { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents } : st.history[k] }; });
   const week = last7.map(({ d, k, h }) => ({ label: ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()], minutes: h ? h.min : 0, active: k === todayKey }));
   const weekDays = last7.map(x => x.h).filter(Boolean);
@@ -576,9 +593,83 @@ function App({ sb, session, access, onSignOut }) {
   const unwatch = w => setSt(s => ({ ...s, watched: s.watched.filter(x => x.vid !== w.vid), queue: s.queue.some(q => q.vid === w.vid) ? s.queue : [{ id: Date.now(), vid: w.vid, url: w.url, title: w.title, channel: w.channel, thumb: w.thumb }, ...s.queue] }));
   const undoRemove = () => setSt(s => {
     const u = s.undo; if (!u) return s;
+    if (u.back) return { ...s, undo: null, ...Object.fromEntries(Object.entries(u.back).map(([k, xs]) => [k, [...xs, ...s[k]]])) };
     const arr = s[u.list].slice(); arr.splice(Math.min(u.index, arr.length), 0, u.item);
     return { ...s, [u.list]: arr, undo: null, ...(u.unhide ? { freshHidden: s.freshHidden.filter(x => x !== u.unhide) } : {}), ...(u.unwatch ? { watched: s.watched.filter(w => w.vid !== u.unwatch) } : {}) };
   });
+  // ── Mood packs. While one is on, only its videos are offered. See packs.js for the schedule.
+  const [now, setNow] = React.useState(Date.now());
+  React.useEffect(() => {
+    const tick = () => setNow(Date.now()), t = setInterval(tick, 10000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', tick); };
+  }, []);
+  const on = activePack(st, now), pack = st.packs.find(p => p.id === on.pack) || null;
+  const packName = p => (p.name || '').trim() || 'Unnamed pack';
+  const usePack = id => { setNow(Date.now()); setSt(s => ({ ...s, packPick: pickPack(s, id, Date.now()), tab: 'today', openPlaylist: null, packShown: 10 })); };
+  const setAuto = auto => { setNow(Date.now()); setSt(s => { const a = activePack(s, Date.now()); return { ...s, packAuto: auto, packPick: !auto && a.by === 'hand' ? { pack: a.pack, until: 0 } : null }; }); };
+  const [found, setFound] = React.useState(loadFound);
+  const [packLoad, setPackLoad] = React.useState({ busy: false, err: '' });
+  const foundRef = React.useRef(found);
+  const keepFound = (kind, id, val) => {
+    const f = { ...foundRef.current, [kind]: { ...foundRef.current[kind], [id]: val } }; foundRef.current = f; setFound(f);
+    try { localStorage.setItem(FOUND, JSON.stringify(f)); } catch (e) {}
+  };
+  const packDay = jstDay(now), packWords = pack ? searchText(pack.words) : '', packLists = pack ? st.packItems.filter(x => x.pack === pack.id && x.pid).map(x => x.pid).join(' ') : '';
+  const loading = React.useRef('');
+  const loadPack = async () => {
+    const key = st.apiKey, id = pack && pack.id, f = foundRef.current; if (!id || !key) return;
+    const want = [id, packWords, packLists, packDay].join('\n'), errs = []; if (loading.current === want) return;
+    const kw = f.kw[id], lists = packLists.split(' ').filter(p => p && !(f.pl[p] && f.pl[p].on === packDay)), search = packWords && !(kw && kw.on === packDay && kw.words === packWords);
+    if (!lists.length && !search) { loading.current = ''; setPackLoad({ busy: false, err: '' }); return; }
+    loading.current = want; setPackLoad({ busy: true, err: '' });
+    for (const pid of lists) { try { const r = await fetchPlaylist(pid, key); keepFound('pl', pid, { on: packDay, items: r.items.slice(0, 200) }); } catch (e) { errs.push('Playlist: ' + e.message); } }
+    if (search) { try { keepFound('kw', id, { on: packDay, words: packWords, items: await searchVideos(packWords, key) }); } catch (e) { errs.push(e.message); } }
+    if (loading.current === want) { loading.current = ''; setPackLoad({ busy: false, err: [...new Set(errs)].join(' ') }); }
+  };
+  React.useEffect(() => { if (sync !== 'loading') loadPack(); }, [sync === 'loading', pack && pack.id, packWords, packLists, packDay, !!st.apiKey]);
+  React.useEffect(() => { setSt(s => s.packShown === 10 ? s : { ...s, packShown: 10 }); }, [pack && pack.id]);
+  const packVids = pack ? packVideos(st, pack.id, found) : [];
+  // Takes one or more pasted links: videos, Shorts and playlists.
+  const addToPack = async (id, text) => {
+    const parts = text.trim().split(/\s+/).filter(Boolean).slice(0, 50), items = [], errs = []; let bad = 0;
+    if (!parts.length) return;
+    setSt(s => ({ ...s, packAdding: true, packErr: '', packMsg: '' }));
+    await pool(parts, 4, async (u, i) => {
+      const vid = vidFrom(u), pid = listFrom(u);
+      if (vid) {
+        const url = 'https://www.youtube.com/watch?v=' + vid; let title = 'YouTube video', channel = 'YouTube';
+        try { const j = await (await fetch('https://noembed.com/embed?url=' + encodeURIComponent(url))).json(); if (j.title) title = j.title; if (j.author_name) channel = j.author_name; } catch (e) {}
+        items[i] = { pack: id, vid, url, title, channel, thumb: 'https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg' };
+      } else if (pid) {
+        if (!st.apiKey) { errs.push('Playlist links need YouTube access set up first. See Settings.'); return; }
+        try { const r = await fetchPlaylist(pid, st.apiKey); keepFound('pl', pid, { on: jstDay(Date.now()), items: r.items.slice(0, 200) }); items[i] = { pack: id, pid, url: 'https://www.youtube.com/playlist?list=' + pid, title: r.title || 'YouTube playlist', count: r.items.length }; }
+        catch (e) { errs.push('Playlist not added: ' + e.message); }
+      } else bad++;
+    });
+    if (bad) errs.push(bad === 1 ? "One link isn't a YouTube video or playlist link." : bad + " links aren't YouTube video or playlist links.");
+    setSt(s => {
+      const have = new Set(s.packItems.map(packItemKey)), add = items.filter(x => x && !have.has(packItemKey(x)) && have.add(packItemKey(x))), n = add.length, dup = items.filter(Boolean).length - n;
+      const vids = new Set(add.filter(x => x.vid).map(packItemKey));
+      return { ...s, packAdding: false, packLink: errs.length ? s.packLink : '', packItems: [...add, ...s.packItems], packHidden: s.packHidden.filter(k => !vids.has(k)),
+        packErr: errs.join(' '), packMsg: [n && 'Added ' + n + '.', dup && dup + ' already in this pack.'].filter(Boolean).join(' ') };
+    });
+  };
+  const dropPackItem = x => setSt(s => ({ ...s, packItems: s.packItems.filter(y => packItemKey(y) !== packItemKey(x)), undo: { id: Date.now(), label: 'Removed ' + x.title, back: { packItems: [x] } } }));
+  const keepInPack = v => setSt(s => ({ ...s, packItems: s.packItems.some(x => x.pack === pack.id && x.vid === v.vid) ? s.packItems : [{ pack: pack.id, vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb }, ...s.packItems] }));
+  const hideFromPack = v => { const k = pack.id + ':' + v.vid; setSt(s => ({ ...s, packHidden: [...s.packHidden.filter(x => x !== k), k].slice(-HIDDEN_MAX) })); };
+  const editPack = (id, x) => setSt(s => ({ ...s, packs: s.packs.map(p => p.id === id ? { ...p, ...x } : p) }));
+  const openPack = p => setSt(s => ({ ...s, packOpen: s.packOpen === p.id ? null : p.id, packWords: p.words || '', packLink: '', packErr: '', packMsg: '' }));
+  const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const addPack = () => { const p = { id: newId(), icon: '🎬', name: 'New pack', words: '' }; setSt(s => ({ ...s, packs: [...s.packs, p], packOpen: p.id, packWords: '', packLink: '', packErr: '', packMsg: '' })); };
+  const dropPack = p => setSt(s => {
+    const mine = x => x.pack === p.id;
+    return { ...s, packOpen: null, packs: s.packs.filter(x => x.id !== p.id), packItems: s.packItems.filter(x => !mine(x)), packTimes: s.packTimes.filter(x => !mine(x)),
+      undo: { id: Date.now(), label: 'Deleted ' + packName(p), back: { packs: [p], packItems: s.packItems.filter(mine), packTimes: s.packTimes.filter(mine) } } };
+  });
+  const editTime = (id, x) => setSt(s => ({ ...s, packTimes: s.packTimes.map(t => t.id === id ? { ...t, ...x } : t) }));
+  const addTime = () => setSt(s => ({ ...s, packTimes: [...s.packTimes, { id: newId(), pack: (s.packs[0] || {}).id, days: [1, 2, 3, 4, 5], from: '19:00', to: '20:00' }] }));
+  const packUntil = on.until ? 'until ' + (jstDay(on.until) !== packDay ? new Date(on.until + 324e5).toLocaleDateString('en', { weekday: 'short', timeZone: 'UTC' }) + ' ' : '') + jstTime(on.until) : '';
   // Favourites: videos kept under categories he names, with links he can copy or download.
   // What the last channel check saw, so "nothing new" says why.
   const freshSummary = (() => {
@@ -705,8 +796,8 @@ function App({ sb, session, access, onSignOut }) {
   const openGate = () => setSt(s => {
     const id = s.pendingId;
     const intent = s.intentChip || s.intentText.trim();
-    const v = s.queue.find(q => q.id === id) || s.playlists.flatMap(p => p.items).find(q => q.id === id);
-    const rec = { curIntent: intent, intents: [...(s.intents || []), { t: intent, v: v ? v.title : '' }] };
+    const v = s.queue.find(q => q.id === id) || s.playlists.flatMap(p => p.items).find(q => q.id === id) || (s.pendingItem && s.pendingItem.id === id ? s.pendingItem : null);
+    const rec = { curItem: v, curIntent: intent, intents: [...(s.intents || []), { t: intent, v: v ? v.title : '' }] };
     if (TH.gate === 'none') return { ...s, ...rec, intentOpen: false, screen: 'watch', curId: id, sessionSec: 0 };
     setTimeout(() => setSt(x => x.screen === 'gate' ? { ...x, screen: 'watch' } : x), 1500);
     return { ...s, ...rec, intentOpen: false, screen: 'gate', curId: id, sessionSec: 0 };
@@ -714,8 +805,8 @@ function App({ sb, session, access, onSignOut }) {
   const finishWatch = countIt => setSt(s => {
     if (curIsEss) return { ...s, watched: s.sessionSec >= MIN_WATCH_SEC ? addWatched(s.watched, s.essentials.find(q => q.id === s.curId)) : s.watched, curId: null, curIntent: '', sessionSec: 0, screen: isLocked ? 'lock' : 'home' };
     if (!countIt) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home' };
-    if (s.sessionSec < MIN_WATCH_SEC && !player.most) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: (s.intents || []).slice(0, -1), notice: 'Open for under a minute, so it isn\'t marked as watched. The video is still in your queue.' };
-    const done = s.queue.find(q => q.id === s.curId) || s.playlists.flatMap(p => p.items).find(q => q.id === s.curId);
+    if (s.sessionSec < MIN_WATCH_SEC && !player.most) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: (s.intents || []).slice(0, -1), notice: 'Open for under a minute, so it isn\'t marked as watched.' + (s.queue.some(q => q.id === s.curId) ? ' The video is still in your queue.' : '') };
+    const done = s.queue.find(q => q.id === s.curId) || s.playlists.flatMap(p => p.items).find(q => q.id === s.curId) || (s.curItem && s.curItem.id === s.curId ? s.curItem : undefined);
     const over = { ...s, watched: addWatched(s.watched, done), curId: null, curIntent: '', sessionSec: 0, videosWatched: s.videosWatched + 1, queue: s.queue.filter(q => q.id !== s.curId), intentChip: null, intentText: '' };
     // The break is for a video seen in full. Leaving one early goes straight back to the queue.
     if (!player.most) return { ...over, screen: 'home', notice: 'Marked as watched. No break, because you left before the end.' };
@@ -742,6 +833,13 @@ function App({ sb, session, access, onSignOut }) {
     </button>
     <button type="button" aria-label={moreLabel} onClick={onMore} style={{ position: 'absolute', top: 2, right: 2, width: 44, height: 44, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 800, color: 'var(--text-muted)' }}>⋯</button>
   </div>;
+  const packLinkBox = id => <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div style={{ display: 'flex', gap: 8 }}>
+      <TextField value={st.packLink} onChange={e => { const v = e.target.value; setSt(s => ({ ...s, packLink: v, packErr: '', packMsg: '' })); }} onKeyDown={e => e.key === 'Enter' && addToPack(id, st.packLink)} placeholder="Paste video, Shorts or playlist links…" style={{ flex: 1 }} />
+      <Button variant="go" shape="rounded" size="lg" disabled={st.packAdding} onClick={() => addToPack(id, st.packLink)}>{st.packAdding ? '…' : 'Add'}</Button>
+    </div>
+    {(st.packErr || st.packMsg) && <div role="status" style={{ fontSize: 12, fontWeight: 700, color: st.packErr ? 'var(--accent-text-deep)' : T.muted }}>{[st.packMsg, st.packErr].filter(Boolean).join(' ')}</div>}
+  </div>;
   const ico = d => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
   const tabs = [
     { key: 'today', label: 'Today', icon: ico(<React.Fragment><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M10 9.5v5l4.5-2.5z" fill="currentColor" stroke="none" /></React.Fragment>) },
@@ -753,6 +851,13 @@ function App({ sb, session, access, onSignOut }) {
   ];
   return (
     <div data-theme={st.theme} className="st-frame st-app" style={{ background: 'var(--surface-app)', display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative', fontFamily: T.body }}>
+      {(st.screen === 'home' || pack) && <div className="st-packbar" data-screen-label="Pack bar">
+        <div className="st-packname"><b>{pack ? pack.icon + ' ' + packName(pack) : 'All videos'}</b>{pack && packUntil ? <span> {packUntil}</span> : null}</div>
+        {st.screen === 'home' && <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+          {st.packs.some(p => p.id === LIFT) && on.pack !== LIFT && <button type="button" onClick={() => usePack(LIFT)}>I'm feeling dull</button>}
+          <button type="button" aria-pressed={st.tab === 'packs'} onClick={() => setSt(s => ({ ...s, tab: 'packs' }))}>Packs</button>
+        </div>}
+      </div>}
       {st.screen === 'home' && <div className="st-home" data-screen-label="Home">
         <div className="st-head" style={{ padding: '24px 24px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           {TH.sign === 'plaza' && <React.Fragment>
@@ -784,7 +889,81 @@ function App({ sb, session, access, onSignOut }) {
           </React.Fragment>}
         </div>
         <div className="st-main st-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
-          {st.tab === 'today' && <div>
+          {pack && ['essentials', 'channels', 'saved'].includes(st.tab) && <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <InfoBanner dot={false}>{'Your ' + packName(pack) + ' pack is on, so only its videos are shown.'}</InfoBanner>
+            <Button shape="rounded" size="lg" block onClick={() => setSt(s => ({ ...s, tab: 'today' }))}>{'Go to ' + packName(pack)}</Button>
+            <Button variant="secondary" shape="rounded" size="lg" block onClick={() => { const t = st.tab; usePack(null); setSt(s => ({ ...s, tab: t })); }}>Show all videos</Button>
+          </div>}
+          {pack && st.tab === 'today' && <div data-screen-label="Pack">
+            <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>{'Only your ' + packName(pack) + ' pack' + (packVids.length ? ': ' + packVids.length + ' video' + (packVids.length === 1 ? '' : 's') : '') + '.'}</div>
+            <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+              {packLinkBox(pack.id)}
+              {st.notice && <div role="status" onClick={() => setSt(s => ({ ...s, notice: '' }))} style={{ cursor: 'pointer' }}><InfoBanner dot={false}>{st.notice} <b>✕</b></InfoBanner></div>}
+              {isLocked && <InfoBanner tone="accent" dot={false}>Today's minutes are used up. These open again at midnight.</InfoBanner>}
+              {packLoad.busy && <InfoBanner dot={false}>Looking for videos…</InfoBanner>}
+              {packLoad.err && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}><InfoBanner tone="accent" dot={false}>{"Couldn't get everything for this pack. " + packLoad.err}</InfoBanner><Button variant="secondary" shape="rounded" size="sm" onClick={loadPack}>Try again</Button></div>}
+              {!packLoad.busy && !packLoad.err && !packVids.length && <InfoBanner dot={false}>This pack is empty. Paste a link above, or give it search words under Packs.</InfoBanner>}
+              <div className="st-cards">
+              {packVids.slice(0, st.packShown).map(v => { const saved = st.packItems.find(x => x.pack === pack.id && x.vid === v.vid); return <VideoCard key={v.id} title={v.title} channel={v.channel} link={v.url} thumb={v.thumb}
+                badge={v.from === 'found' ? 'Found by your search words' : v.from === 'playlist' ? 'From your playlist' : undefined}
+                costLabel="Counts minute-for-minute while you watch" actionLabel={isLocked ? 'Opens at midnight' : TH.pay} actionDisabled={isLocked}
+                actions={[...(saved ? [{ label: 'Remove from pack', faint: true, onClick: () => dropPackItem(saved) }] : [{ label: '+ Keep in pack', onClick: () => keepInPack(v) }, { label: 'Not for this pack', faint: true, onClick: () => hideFromPack(v) }]), { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }]}
+                onAction={() => !isLocked && setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, pendingItem: v, intentChip: null, intentText: '' }))} />; })}
+              </div>
+              {packVids.length > st.packShown && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => setSt(s => ({ ...s, packShown: s.packShown + 10 }))}>Show 10 more</Button>}
+              <Button variant="secondary" shape="rounded" size="lg" block onClick={() => usePack(null)}>Show all videos</Button>
+            </div>
+          </div>}
+          {st.tab === 'packs' && <div data-screen-label="Packs">
+            <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>Choose what you watch by mood, not by scrolling.</div>
+            <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <div className="st-panel">
+                <h3>Switch now</h3>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {st.packs.map(p => <Chip key={p.id} label={p.icon + ' ' + packName(p)} selected={on.pack === p.id} onClick={() => usePack(p.id)} />)}
+                  <Chip label="All videos" selected={!on.pack} onClick={() => usePack(null)} />
+                </div>
+                <p>{on.by === 'hand' ? 'Chosen by you' + (on.until ? ', ' + packUntil + '. Then the schedule takes over.' : '.') : on.by === 'schedule' ? 'Chosen by the schedule, ' + packUntil + '.' : st.packAuto ? 'Nothing is scheduled right now.' : 'The schedule is off.'}</p>
+                {on.by === 'hand' && st.packAuto && <Button variant="secondary" shape="rounded" size="sm" onClick={() => { setNow(Date.now()); setSt(s => ({ ...s, packPick: null })); }}>Back to the schedule</Button>}
+              </div>
+              <div className="st-panel">
+                <h3>Your packs</h3>
+                {st.packs.map(p => { const mine = st.packItems.filter(x => x.pack === p.id), open = st.packOpen === p.id; return <div key={p.id} className="st-packrow">
+                  <button type="button" aria-expanded={open} onClick={() => openPack(p)} className="st-packhead"><span>{p.icon} {packName(p)}</span><small>{mine.length} saved {open ? '▲' : '▼'}</small></button>
+                  {open && <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 14 }}>
+                    <label><span>Name</span><TextField value={p.name} onChange={e => { const name = e.target.value.slice(0, 30); editPack(p.id, { name }); }} placeholder="Pack name" /></label>
+                    <label><span>Search words, separated by commas</span><TextField value={st.packWords} onChange={e => { const w = e.target.value; setSt(s => ({ ...s, packWords: w })); }} onKeyDown={e => e.key === 'Enter' && editPack(p.id, { words: st.packWords.trim() })} placeholder="for example: workout motivation" /></label>
+                    {st.packWords.trim() !== (p.words || '') && <Button variant="go" shape="rounded" size="md" onClick={() => editPack(p.id, { words: st.packWords.trim() })}>Save search words</Button>}
+                    <p>Your saved links come first. YouTube videos and Shorts matching the search words fill the rest, updated once a day. Leave the words empty to see only your links.</p>
+                    {packLinkBox(p.id)}
+                    {mine.map(x => <div key={packItemKey(x)} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 14, fontWeight: 700, color: T.strong, overflowWrap: 'anywhere' }}>{x.title}</div><div style={{ fontSize: 12, fontWeight: 600, color: T.muted }}>{x.pid ? 'Playlist' + (x.count ? ' · ' + x.count + ' videos' : '') : x.channel}</div></div>
+                      <Button variant="secondary" shape="rounded" size="sm" onClick={() => dropPackItem(x)}>Remove</Button>
+                    </div>)}
+                    {st.packHidden.some(k => k.startsWith(p.id + ':')) && <Button variant="secondary" shape="rounded" size="sm" onClick={() => setSt(s => ({ ...s, packHidden: s.packHidden.filter(k => !k.startsWith(p.id + ':')) }))}>Bring back videos marked "Not for this pack"</Button>}
+                    <Button variant="secondary" shape="rounded" size="sm" onClick={() => dropPack(p)}>Delete this pack</Button>
+                  </div>}
+                </div>; })}
+                <Button variant="go" shape="rounded" size="md" onClick={addPack}>+ New pack</Button>
+              </div>
+              <div className="st-panel">
+                <h3>Schedule <small>Japan time</small></h3>
+                <div style={{ display: 'flex', gap: 8 }}><Chip label="Automatic on" selected={st.packAuto} onClick={() => !st.packAuto && setAuto(true)} /><Chip label="Off" selected={!st.packAuto} onClick={() => st.packAuto && setAuto(false)} /></div>
+                <p>{st.packAuto ? 'Packs switch on by themselves at these times.' : 'Packs change only when you choose one.'}</p>
+                {st.packTimes.map(t => <div key={t.id} className="st-slot">
+                  <select aria-label="Pack" value={st.packs.some(p => p.id === t.pack) ? t.pack : ''} onChange={e => { const v = e.target.value; editTime(t.id, { pack: v }); }}>
+                    {!st.packs.some(p => p.id === t.pack) && <option value="">Choose a pack</option>}{st.packs.map(p => <option key={p.id} value={p.id}>{p.icon + ' ' + packName(p)}</option>)}
+                  </select>
+                  <div className="st-days">{[1, 2, 3, 4, 5, 6, 0].map(d => { const has = t.days.includes(d), nm = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]; return <button type="button" key={d} aria-label={nm} aria-pressed={has} onClick={() => editTime(t.id, { days: has ? t.days.filter(x => x !== d) : [...t.days, d].sort() })}>{nm.slice(0, 2)}</button>; })}</div>
+                  <div className="st-times"><input type="time" aria-label="From" value={t.from} onChange={e => { const v = e.target.value; if (v) editTime(t.id, { from: v }); }} /><span>to</span><input type="time" aria-label="To" value={t.to} onChange={e => { const v = e.target.value; if (v) editTime(t.id, { to: v }); }} /></div>
+                  {(!t.days.length || t.from >= t.to) && <p>{!t.days.length ? 'Pick at least one day.' : t.from === t.to ? 'Start and end are the same, so this never switches on.' : 'Ends the next day.'}</p>}
+                  <Button variant="secondary" shape="rounded" size="sm" onClick={() => setSt(s => ({ ...s, packTimes: s.packTimes.filter(x => x.id !== t.id), undo: { id: Date.now(), label: 'Removed a time', back: { packTimes: [t] } } }))}>Remove this time</Button>
+                </div>)}
+                {st.packs.length > 0 && <Button variant="go" shape="rounded" size="md" onClick={addTime}>+ Add a time</Button>}
+              </div>
+            </div>
+          </div>}
+          {!pack && st.tab === 'today' && <div>
             <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>{st.queue.length ? st.queue.length + " picks in your queue. That's the whole feed." : 'Your queue is empty — paste a video you actually want.'}</div>
             <div style={{ padding: '4px 24px 0', fontSize: 12, color: T.muted, fontWeight: 700 }}>{todayLabel} · resets at midnight</div>
             <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -849,7 +1028,7 @@ function App({ sb, session, access, onSignOut }) {
               </React.Fragment>}
             </div>
           </div>}
-          {st.tab === 'essentials' && <div>
+          {!pack && st.tab === 'essentials' && <div>
             <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>Unlimited replays, no toll — only videos that earn the lane.</div>
             <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
               {st.essentials.length > 0 && <div className="st-cards">
@@ -862,7 +1041,7 @@ function App({ sb, session, access, onSignOut }) {
               {st.essentials.length > 0 && <InfoBanner dot={false}>These play free of the toll — even after the daily lock. Add sparingly.</InfoBanner>}
             </div>
           </div>}
-          {st.tab === 'channels' && <div>
+          {!pack && st.tab === 'channels' && <div>
             <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>Only channels you chose. No trending, no rabbit holes.</div>
             <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', gap: 8 }}>
@@ -965,7 +1144,7 @@ function App({ sb, session, access, onSignOut }) {
               <InfoBanner dot={false}>YouTube offers no way for apps to read the downloads inside its own app — mark those videos yourself with “⬇ Mark downloaded” on any card.</InfoBanner>
             </div>
           </div>}
-          {st.tab === 'saved' && <div>
+          {!pack && st.tab === 'saved' && <div>
             <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>{st.favs.length ? st.favs.length + ' saved in ' + favCats.length + (favCats.length === 1 ? ' category' : ' categories') + '. Copy or download the links whenever you want.' : 'Keep videos you like here, under categories you name.'}</div>
             <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ display: 'flex', gap: 8 }}>
@@ -1275,7 +1454,7 @@ function Root() {
     return () => { dead = true; };
   }, [sb, session && session.user.id]);   // not on every token refresh: a failed re-check would close the app mid-video
   const signOut = async () => {
-    localStorage.removeItem(LS);
+    localStorage.removeItem(LS); localStorage.removeItem(FOUND);
     if (sb) await sb.auth.signOut();
     setSession(null); setAccess(undefined);
   };
