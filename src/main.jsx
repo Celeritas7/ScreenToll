@@ -9,6 +9,8 @@ const { Button, Chip, TextField, TextArea, TabBar, BottomSheet, ThumbPlaceholder
 const BUDGET_MIN = 60, BREAK_MIN = 5, LS = 'screenToll_v2';
 // A video open for less than this didn't really get watched (often the player failed to load), so it isn't marked watched.
 const MIN_WATCH_SEC = 60;
+// Watched this much of a video = saw it in full. A little slack for credits and gaps in what the player reports.
+const FULL_SHARE = 0.9;
 // Daily toll: minutes only, any number of videos. Weekends get more. Edits in Settings start the next day, so the limit can't be raised to dodge today's lock.
 const LIMITS = { wdMin: BUDGET_MIN, weMin: 90 };
 const isWeekendKey = k => { const d = new Date(k + 'T12:00:00'); return d.getDay() === 0 || d.getDay() === 6; };
@@ -358,8 +360,8 @@ function App({ sb, session, access, onSignOut }) {
     return () => clearTimeout(t);
   }, [st.undo && st.undo.id]);
   // What the YouTube player last said (enablejsapi). Time counts only while it says it is playing, so a stuck video costs nothing.
-  const playing = React.useRef(false), heard = React.useRef(false), playerVid = React.useRef(''), lastTick = React.useRef(Date.now());
-  const [player, setPlayer] = React.useState({});   // for the screen: on = playing now, started = has played, slow = not started after 8 s, error, other = a suggested video was stopped
+  const playing = React.useRef(false), heard = React.useRef(false), playerVid = React.useRef(''), seen = React.useRef({}), lastTick = React.useRef(Date.now());
+  const [player, setPlayer] = React.useState({});   // for the screen: on = playing now, started = has played, slow = not started after 8 s, error, other = a suggested video was stopped, most = watched (nearly) all of it, ended = most and it reached the end
   const playerSay = x => setPlayer(p => Object.keys(x).every(k => p[k] === x[k]) ? p : { ...p, ...x });
   const tellPlayer = (func, args) => { const f = playerBox.current && playerBox.current.querySelector('iframe'); if (f) f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args: args || '', id: 'st', channel: 'widget' }), 'https://www.youtube.com'); };
   React.useEffect(() => {
@@ -375,6 +377,16 @@ function App({ sb, session, access, onSignOut }) {
       if (vid && !playerVid.current) playerVid.current = vid;
       if (vid && vid !== playerVid.current) { playing.current = false; tellPlayer('cueVideoById', [playerVid.current]); playerSay({ on: false, other: true }); return; }
       const ps = d.event === 'onStateChange' ? d.info : info.playerState;
+      // How much was really watched: add up the small steps of the playing position. Jumps ahead are left out.
+      const w = seen.current, now = Date.now();
+      if (info.duration > 0) w.len = info.duration;
+      if (typeof info.currentTime === 'number') {
+        const step = info.currentTime - w.at;
+        if (step > 0 && step <= (now - w.when) / 1000 * 2 + 1) w.sec = (w.sec || 0) + step;   // up to 2x speed
+        w.at = info.currentTime; w.when = now;
+      }
+      if (typeof ps === 'number') w.end = ps === 0;
+      if (w.len && w.sec >= w.len * FULL_SHARE) playerSay({ most: true, ended: !!w.end });
       if (typeof ps === 'number') {
         playing.current = ps === 1;
         playerSay(ps === 1 ? { on: true, started: true, error: false, other: false } : { on: false });
@@ -392,7 +404,7 @@ function App({ sb, session, access, onSignOut }) {
     window.addEventListener('message', onMsg); document.addEventListener('visibilitychange', onHide);
     return () => { window.removeEventListener('message', onMsg); document.removeEventListener('visibilitychange', onHide); };
   }, []);
-  React.useEffect(() => { playing.current = false; heard.current = false; playerVid.current = ''; setPlayer({}); }, [st.curId]);
+  React.useEffect(() => { playing.current = false; heard.current = false; playerVid.current = ''; seen.current = {}; setPlayer({}); }, [st.curId]);
   React.useEffect(() => {
     if (st.screen !== 'watch') return;
     const t = setTimeout(() => playerSay({ slow: true }), 8000);
@@ -702,10 +714,14 @@ function App({ sb, session, access, onSignOut }) {
   const finishWatch = countIt => setSt(s => {
     if (curIsEss) return { ...s, watched: s.sessionSec >= MIN_WATCH_SEC ? addWatched(s.watched, s.essentials.find(q => q.id === s.curId)) : s.watched, curId: null, curIntent: '', sessionSec: 0, screen: isLocked ? 'lock' : 'home' };
     if (!countIt) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home' };
-    if (s.sessionSec < MIN_WATCH_SEC) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: (s.intents || []).slice(0, -1), notice: 'Open for under a minute, so it isn\'t marked as watched. The video is still in your queue.' };
+    if (s.sessionSec < MIN_WATCH_SEC && !player.most) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: (s.intents || []).slice(0, -1), notice: 'Open for under a minute, so it isn\'t marked as watched. The video is still in your queue.' };
     const done = s.queue.find(q => q.id === s.curId) || s.playlists.flatMap(p => p.items).find(q => q.id === s.curId);
-    return { ...s, watched: addWatched(s.watched, done), curId: null, curIntent: '', sessionSec: 0, videosWatched: s.videosWatched + 1, breaksTaken: s.breaksTaken + 1, queue: s.queue.filter(q => q.id !== s.curId), screen: 'break', breakLeft: BREAK_MIN * 60, breakUntil: Date.now() + BREAK_MIN * 60000, intentChip: null, intentText: '' };
+    const over = { ...s, watched: addWatched(s.watched, done), curId: null, curIntent: '', sessionSec: 0, videosWatched: s.videosWatched + 1, queue: s.queue.filter(q => q.id !== s.curId), intentChip: null, intentText: '' };
+    // The break is for a video seen in full. Leaving one early goes straight back to the queue.
+    if (!player.most) return { ...over, screen: 'home', notice: 'Marked as watched. No break, because you left before the end.' };
+    return { ...over, breaksTaken: s.breaksTaken + 1, screen: 'break', breakLeft: BREAK_MIN * 60, breakUntil: Date.now() + BREAK_MIN * 60000 };
   });
+  React.useEffect(() => { if (player.ended && st.screen === 'watch' && !curIsEss) finishWatch(true); }, [player.ended]);   // seen to the end: the break starts by itself
   const setFolder = f => setSt(s => ({ ...s, folderOpen: false, folderInput: '', folderIcons: f && !s.folderIcons[f] ? { ...s.folderIcons, [f]: s.folderEmoji } : s.folderIcons, openFolder: s.openFolder && !s.channels.some(c => c.folder === s.openFolder && c.url !== s.folderTarget) && f !== s.openFolder ? null : s.openFolder, channels: s.channels.map(c => c.url === s.folderTarget ? { ...c, folder: f || undefined } : c) }));
   const fIcon = f => st.folderIcons[f] || '📁';
   const folders = [...new Set(st.channels.map(c => c.folder).filter(Boolean))];
@@ -829,7 +845,7 @@ function App({ sb, session, access, onSignOut }) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 11, fontWeight: 800, color: T.muted }}><span style={{ whiteSpace: 'nowrap' }}>TOLL METER</span><span style={{ whiteSpace: 'nowrap' }}>{Math.floor(st.usedSec / 60)} / {Math.round(budgetSec / 60)} MIN USED</span></div>
                 <div style={{ height: 12, borderRadius: 6, background: 'var(--track)', overflow: 'hidden' }}><Stripe h={12} style={{ width: Math.max(3, st.usedSec / budgetSec * 100) + '%', borderRadius: 0 }} /></div>
               </div>}
-              {st.queue.length > 0 && <InfoBanner>After each video: a {BREAK_MIN}-minute {TH.gate === 'none' ? 'water break' : 'rest-area stop'}. Screen locks, you sip. Deal?</InfoBanner>}
+              {st.queue.length > 0 && <InfoBanner>After each video you watch to the end: a {BREAK_MIN}-minute {TH.gate === 'none' ? 'water break' : 'rest-area stop'}. Screen locks, you sip. Deal?</InfoBanner>}
               </React.Fragment>}
             </div>
           </div>}
@@ -1072,8 +1088,9 @@ function App({ sb, session, access, onSignOut }) {
           </div>}
         </div>
         <div style={{ padding: '18px 24px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <Button shape="rounded" size="lg" block onClick={() => finishWatch(true)}>{curIsEss ? "I'm done" : TH.gate === 'none' ? "I'm done — start my water break" : "I'm done — pull into the rest area"}</Button>
+          <Button shape="rounded" size="lg" block onClick={() => finishWatch(true)}>{curIsEss || !player.most ? "I'm done" : TH.gate === 'none' ? "I'm done — start my water break" : "I'm done — pull into the rest area"}</Button>
           {!curIsEss && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => finishWatch(false)}>Save for later — minutes still counted</Button>}
+          {!curIsEss && <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, textAlign: 'center', lineHeight: 1.5 }}>The {BREAK_MIN}-minute break comes only after you watch a video to the end.</div>}
           {!curIsEss && st.sessionSec < MIN_WATCH_SEC && <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, textAlign: 'center', lineHeight: 1.5 }}>Video won't play? Leave within the first minute and it stays in your queue.</div>}
           {cur && <Button variant="secondary" shape="rounded" size="md" block onClick={() => openFav(cur)}>{favOf(cur) ? '♥ In your favourites · ' + favOf(cur).cat : '♡ Add to favourites'}</Button>}
         </div>
