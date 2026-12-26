@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { createClient } from '@supabase/supabase-js';
 import './globals.js';
 import './ds-bundle.js';
-import { merge, mergeMods, stamp, same } from './merge.js';
+import { merge, mergeMods, stamp, same, FREE, freeOf } from './merge.js';
 import { PACK_KEYS, LIFT, LEARN, packState, packItemKey, activePack, pickPack, packVideos, searchText, jstTime, jstDay, tollOf, tollFor, isShortVideo } from './packs.js';
 const { Button, Chip, TextField, TextArea, TabBar, BottomSheet, ThumbPlaceholder, VideoCard, ChannelRow, StatCard, BudgetPill, InfoBanner, CircularTimer, WeekChart } = window.ScreenTollDesignSystem_002990;
 const BUDGET_MIN = 60, BREAK_MIN = 5, LS = 'screenToll_v2';
@@ -135,19 +135,19 @@ function loadStore(uid) {
     let d = JSON.parse(localStorage.getItem(LS)) || {};
     if (uid && d.uid && d.uid !== uid) d = {};   // another account's copy on this device
     const u = (d.usage && d.usage.date === todayKey) ? d.usage : { date: todayKey, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
-    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], watched: d.watched || [], freshStats: d.freshStats || null, limits: d.limits || null, limitsNext: d.limitsNext || null, ...packState(d), ...u, intents: u.intents || [] };
-  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', fresh: [], freshOn: '', freshHidden: [], favs: [], watched: [], freshStats: null, limits: null, limitsNext: null, ...packState({}), usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
+    return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], watched: d.watched || [], freshStats: d.freshStats || null, limits: d.limits || null, limitsNext: d.limitsNext || null, ...packState(d), ...u, ...freeOf(u, true), intents: u.intents || [] };
+  } catch (e) { return { queue: [], essentials: [], channels: [], playlists: [], folderIcons: {}, history: {}, apiKey: CFG.YOUTUBE_API_KEY || '', theme: 'plaza', fresh: [], freshOn: '', freshHidden: [], favs: [], watched: [], freshStats: null, limits: null, limitsNext: null, ...packState({}), ...freeOf(null, true), usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] }; }
 }
 const snapshot = st => ({
   queue: st.queue, essentials: st.essentials, channels: st.channels, playlists: st.playlists, folderIcons: st.folderIcons, apiKey: st.apiKey, theme: st.theme,
   fresh: st.fresh, freshOn: st.freshOn, freshHidden: st.freshHidden, favs: st.favs, watched: st.watched, freshStats: st.freshStats, limits: st.limits, limitsNext: st.limitsNext,
   ...Object.fromEntries(PACK_KEYS.map(k => [k, st[k]])),
-  usage: { date: todayKey, usedSec: st.usedSec, videosWatched: st.videosWatched, extraSec: st.extraSec, extensionUsed: st.extensionUsed, breaksTaken: st.breaksTaken, intents: st.intents, breakUntil: st.breakUntil || 0 },
-  history: { ...st.history, [todayKey]: { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents } }
+  usage: { date: todayKey, usedSec: st.usedSec, videosWatched: st.videosWatched, extraSec: st.extraSec, extensionUsed: st.extensionUsed, breaksTaken: st.breaksTaken, intents: st.intents, breakUntil: st.breakUntil || 0, ...freeOf(st, true) },
+  history: { ...st.history, [todayKey]: { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents, ...freeOf(st) } }
 });
 const hydrate = d => {
   const u = (d.usage && d.usage.date === todayKey) ? d.usage : { usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [] };
-  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], watched: d.watched || [], freshStats: d.freshStats || null, limits: d.limits || null, limitsNext: d.limitsNext || null, ...packState(d), usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0, intents: u.intents || [], breakUntil: u.breakUntil || 0 };
+  return { queue: d.queue || [], essentials: d.essentials || [], channels: d.channels || [], playlists: d.playlists || [], folderIcons: d.folderIcons || {}, history: d.history || {}, apiKey: CFG.YOUTUBE_API_KEY || d.apiKey || '', theme: THEMES[d.theme] ? d.theme : 'plaza', fresh: d.fresh || [], freshOn: d.freshOn || '', freshHidden: d.freshHidden || [], favs: d.favs || [], watched: d.watched || [], freshStats: d.freshStats || null, limits: d.limits || null, limitsNext: d.limitsNext || null, ...packState(d), ...freeOf(u, true), usedSec: u.usedSec || 0, videosWatched: u.videosWatched || 0, extraSec: u.extraSec || 0, extensionUsed: !!u.extensionUsed, breaksTaken: u.breaksTaken || 0, intents: u.intents || [], breakUntil: u.breakUntil || 0 };
 };
 const CFG = window.SCREENTOLL_CONFIG || {};
 const ROLES_TABLE = CFG.ROLES_TABLE || 'authentication_mode_user_roles';
@@ -252,7 +252,7 @@ function App({ sb, session, access, onSignOut }) {
     curId: null, curIntent: '', sessionSec: 0, extReason: '', undo: null, notice: '',
     day: todayKey, plBusy: {}, checking: false, freshErrs: [], freshAll: false, autoAdded: 0,
     favOpen: false, favTarget: null, favCatInput: '', favFilter: 'All', favInput: '', favAdding: false, favMsg: '', favErr: '',
-    pendingItem: null, curItem: null, curRate: 1, packOpen: null, packLink: '', packAdding: false, packErr: '', packMsg: '', packWords: '', packShown: 10
+    pendingItem: null, curItem: null, curRate: 1, curShort: false, packOpen: null, packLink: '', packAdding: false, packErr: '', packMsg: '', packWords: '', packShown: 10
   }));
   const TH = THEMES[st.theme] || THEMES.plaza;
   const lim = limitsFor(st.limits, st.day);
@@ -357,7 +357,7 @@ function App({ sb, session, access, onSignOut }) {
     // Wait for a pause in the changes, but never more than 10 s: the meter changes every second while a video plays.
     const now = Date.now(); if (!c.since) c.since = now;
     clearTimeout(c.timer); c.timer = setTimeout(syncNow, Math.min(1200, Math.max(0, c.since + 10000 - now)));
-  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st.fresh, st.freshOn, st.freshHidden, st.favs, st.watched, st.freshStats, st.limits, st.limitsNext, st.breakUntil, st.history, ...PACK_KEYS.map(k => st[k])]);
+  }, [st.queue, st.essentials, st.channels, st.playlists, st.folderIcons, st.apiKey, st.theme, st.usedSec, st.videosWatched, st.extraSec, st.extensionUsed, st.breaksTaken, st.intents, st.fresh, st.freshOn, st.freshHidden, st.favs, st.watched, st.freshStats, st.limits, st.limitsNext, st.breakUntil, st.history, ...FREE.map(k => st[k]), ...PACK_KEYS.map(k => st[k])]);
   // Send anything unsent before the local copy is cleared.
   const leaveLane = async () => {
     if (C.current.dirty) await Promise.race([syncNow(), new Promise(r => setTimeout(r, 4000))]);
@@ -371,7 +371,7 @@ function App({ sb, session, access, onSignOut }) {
       if (k === todayKey) return;
       const old = todayKey;
       todayKey = k;
-      setSt(s => ({ ...s, day: k, history: { ...s.history, [old]: { min: Math.round(s.usedSec / 60), vids: s.videosWatched, breaks: s.breaksTaken, intents: s.intents } }, usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], extReason: '', breakUntil: 0, screen: s.screen === 'lock' || s.screen === 'break' ? 'home' : s.screen, ...(s.limitsNext ? { limits: s.limitsNext, limitsNext: null } : {}) }));
+      setSt(s => ({ ...s, day: k, history: { ...s.history, [old]: { min: Math.round(s.usedSec / 60), vids: s.videosWatched, breaks: s.breaksTaken, intents: s.intents, ...freeOf(s) } }, ...freeOf(null, true), usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], extReason: '', breakUntil: 0, screen: s.screen === 'lock' || s.screen === 'break' ? 'home' : s.screen, ...(s.limitsNext ? { limits: s.limitsNext, limitsNext: null } : {}) }));
     };
     const t = setInterval(rollDay, 30000);
     const onVis = () => document.visibilityState === 'visible' && rollDay();
@@ -447,7 +447,7 @@ function App({ sb, session, access, onSignOut }) {
         if (s.screen === 'watch') {
           if (!counts) return s;
           const isEss = s.essentials.some(q => q.id === s.curId);
-          if (isEss || !s.curRate) return { ...s, sessionSec: s.sessionSec + dt };
+          if (isEss || !s.curRate) { const k = isEss ? 'freeVip' : s.curShort ? 'freeShort' : 'freeRest'; return { ...s, sessionSec: s.sessionSec + dt, [k]: (s[k] || 0) + dt }; }
           const used = s.usedSec + dt * s.curRate;
           if (used >= bud) return { ...s, usedSec: bud, curId: null, curIntent: '', sessionSec: 0, screen: 'lock' };
           return { ...s, usedSec: used, sessionSec: s.sessionSec + dt };
@@ -481,7 +481,7 @@ function App({ sb, session, access, onSignOut }) {
   const intentReady = !!(st.intentChip || st.intentText.trim());
   const fmt = sec => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
   const headerByTab = { today: TH.sign === 'plain' ? "Today's picks" : "Today's lane", essentials: '★ VIP Lane', channels: 'Your channels', stats: 'Your week', settings: 'Settings', saved: '♥ Saved', packs: 'Mood packs' };
-  const last7 = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); const k = localKey(d); return { d, k, h: k === todayKey ? { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents } : st.history[k] }; });
+  const last7 = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); const k = localKey(d); return { d, k, h: k === todayKey ? { min: Math.round(st.usedSec / 60), vids: st.videosWatched, breaks: st.breaksTaken, intents: st.intents, ...freeOf(st) } : st.history[k] }; });
   const week = last7.map(({ d, k, h }) => ({ label: ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()], minutes: h ? h.min : 0, active: k === todayKey }));
   const weekDays = last7.map(x => x.h).filter(Boolean);
   const weekVids = weekDays.reduce((n, h) => n + (h.vids || 0), 0);
@@ -874,7 +874,7 @@ function App({ sb, session, access, onSignOut }) {
       onAction: () => {
         if (shut) return;
         if (rate) return setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, pendingItem: v, curRate: rate, intentChip: null, intentText: '' }));
-        setSt(s => ({ ...s, curItem: v, curRate: 0, curIntent: '' })); startEssential(v.id);
+        setSt(s => ({ ...s, curItem: v, curRate: 0, curShort: short, curIntent: '' })); startEssential(v.id);
       } };
   };
   const openGate = () => setSt(s => {
@@ -1291,6 +1291,17 @@ function App({ sb, session, access, onSignOut }) {
                 <StatCard value={weekBreaks} label="water breaks taken" tone="go" />
                 <StatCard value={daysUnder} label="days under budget" tone="accent" />
               </div>
+              {(() => {
+                const sum = k => last7.reduce((n, x) => n + ((x.h && x.h[k]) || 0), 0), all = FREE.reduce((n, k) => n + sum(k), 0), day = FREE.reduce((n, k) => n + (st[k] || 0), 0), paid = last7.reduce((n, x) => n + ((x.h && x.h.min) || 0), 0);
+                const time = sec => { const m = Math.round(sec / 60); return !sec ? '0 min' : m < 1 ? 'under 1 min' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60 ? m % 60 + ' min' : ''); };
+                return <div className="st-panel" data-screen-label="Free video time">
+                  <h3>Free video time</h3>
+                  <div className="st-freesum"><div><b>{time(day)}</b><small>today</small></div><div><b>{time(all)}</b><small>last 7 days</small></div></div>
+                  {[['freeShort', '📱 Free Shorts'], ['freeVip', '★ VIP videos'], ['freeRest', '🎬 Other free videos']].map(([k, name]) => <div key={k} className="st-freerow">
+                    <div><span>{name}</span><span>{time(sum(k))}</span></div><i><i style={{ width: (all ? sum(k) / all * 100 : 0) + '%' }}></i></i>
+                  </div>)}
+                  <p>For comparison, you used {time(paid * 60)} of toll minutes in the last 7 days. Free time counts only while ScreenToll is on your screen, and uses no minutes.</p>
+                </div>; })()}
               <div style={{ background: 'var(--surface-card)', borderRadius: 22, padding: '18px 18px 14px', boxShadow: 'var(--shadow-card)', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ fontSize: 14, fontWeight: 800, color: T.strong }}>Why you pressed play</div>
                 {weekIntents.length === 0 && <div style={{ fontSize: 13, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>Your answers to "what are you here for?" show up here.</div>}

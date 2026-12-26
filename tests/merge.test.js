@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { merge, same, stamp } from '../src/merge.js';
 const v = (vid, x = {}) => ({ id: 'i' + vid, vid, title: vid, ...x });
 const doc = (x = {}) => ({ queue: [], essentials: [], favs: [], watched: [], fresh: [], channels: [], playlists: [], freshHidden: [], apiKey: '', theme: 'plaza', freshOn: '', freshStats: null, limits: null, limitsNext: null, packs: [], packItems: [], packHidden: [], packTimes: [], packAuto: true, packPick: null, folderIcons: {}, history: {},
-  usage: { date: 'd', usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], breakUntil: 0 }, ...x });
+  usage: { date: 'd', usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], breakUntil: 0, freeShort: 0, freeVip: 0, freeRest: 0 }, ...x });
 const use = u => ({ ...doc().usage, ...u });
 const vids = a => a.map(x => x.vid);
 
@@ -57,4 +57,9 @@ test('edit times are noted for edits only', () => {
 test('the design bundle does not carry its own config (it would replace public/assets/config.js)', async () => {
   const { readFile } = await import('node:fs/promises');
   assert.doesNotMatch(await readFile(new URL('../src/ds-bundle.js', import.meta.url), 'utf8'), /window\.SCREENTOLL_CONFIG/);
+});
+test('free video time adds up across devices, today and on past days', () => {
+  const b = doc({ usage: use({ freeShort: 10, freeVip: 5 }), history: { p: { min: 1, vids: 1, breaks: 0, intents: [], freeShort: 60 } } });
+  const m = merge(b, doc({ usage: use({ freeShort: 30, freeVip: 5 }), history: { p: { ...b.history.p, freeShort: 90 } } }), doc({ usage: use({ freeShort: 25, freeVip: 5, freeRest: 7 }), history: { p: { ...b.history.p, freeShort: 70 } } }), { today: 'd' });
+  assert.equal(m.usage.freeShort, 45); assert.equal(m.usage.freeVip, 5); assert.equal(m.usage.freeRest, 7); assert.equal(m.history.p.freeShort, 100); assert.ok(!('freeVip' in m.history.p));
 });

@@ -161,3 +161,9 @@ a{color:var(--accent-hex)}a:hover{color:var(--accent-hover-hex)}
 .st-saved img{width:104px;height:59px;object-fit:cover;border-radius:10px;display:block;background:var(--surface-thumb)}
 .st-savedacts{width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px}
 .st-frame .st-savedacts>button:not(:first-child){min-height:44px;font-size:13px;font-weight:800}
+.st-freesum{display:flex;gap:12px}.st-freesum>div{flex:1;display:flex;flex-direction:column;gap:2px}
+.st-freesum b{font-size:20px;font-weight:800;color:var(--text-strong)}
+.st-freerow{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700;color:var(--text-strong)}
+.st-freerow>div{display:flex;justify-content:space-between;gap:10px}
+.st-freerow>i{display:block;height:8px;border-radius:4px;background:var(--track);overflow:hidden}
+.st-freerow>i>i{display:block;height:100%;border-radius:4px;background:#2f8f63}

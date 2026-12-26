@@ -60,8 +60,12 @@ function log(b, m, t, based) {   // reasons typed before each video: an append-o
   return m.length > b.length ? [...t, ...m.slice(b.length)] : t;
 }
 const EMPTY = {};
+// Seconds of free video watched today: Shorts, VIP videos, and others whose toll is set to Free. Kept in usage and in each day's history.
+export const FREE = ['freeShort', 'freeVip', 'freeRest'];
+export const freeOf = (x, all) => Object.fromEntries(FREE.filter(k => all || (x && x[k])).map(k => [k, (x && x[k]) || 0]));
+const freeSum = (b, m, t, based) => Object.fromEntries(FREE.map(k => [k, count(b, m, t, k, based)]));
 function usage(b, m, t, based) {
-  return { ...t, usedSec: count(b, m, t, 'usedSec', based), videosWatched: count(b, m, t, 'videosWatched', based), breaksTaken: count(b, m, t, 'breaksTaken', based),
+  return { ...t, usedSec: count(b, m, t, 'usedSec', based), videosWatched: count(b, m, t, 'videosWatched', based), breaksTaken: count(b, m, t, 'breaksTaken', based), ...freeSum(b, m, t, based),
     extraSec: Math.max(m.extraSec || 0, t.extraSec || 0), extensionUsed: !!(m.extensionUsed || t.extensionUsed),   // one emergency extension a day, not one per device
     intents: log(b.intents, m.intents, t.intents, based),
     breakUntil: based && (m.breakUntil || 0) === (b.breakUntil || 0) ? t.breakUntil || 0 : based && (t.breakUntil || 0) === (b.breakUntil || 0) ? m.breakUntil || 0 : Math.max(m.breakUntil || 0, t.breakUntil || 0) };
@@ -71,7 +75,7 @@ function history(base, mine, theirs, today) {
   for (const d of new Set([...Object.keys(theirs || {}), ...Object.keys(mine || {})])) {
     const m = mine && mine[d], t = theirs && theirs[d], b = (base && base[d]) || EMPTY;
     if (d === today || !m || !t) { out[d] = t || m; continue; }   // today's entry is rebuilt from usage
-    out[d] = { ...t, min: count(b, m, t, 'min', !!base), vids: count(b, m, t, 'vids', !!base), breaks: count(b, m, t, 'breaks', !!base), intents: log(b.intents, m.intents, t.intents, !!base) };
+    out[d] = { ...t, min: count(b, m, t, 'min', !!base), vids: count(b, m, t, 'vids', !!base), breaks: count(b, m, t, 'breaks', !!base), intents: log(b.intents, m.intents, t.intents, !!base), ...freeOf(freeSum(b, m, t, !!base)) };
   }
   return out;
 }
