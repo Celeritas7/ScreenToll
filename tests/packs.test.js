@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activePack, pickPack, packState, packVideos, searchText, jstTime } from '../src/packs.js';
+import { activePack, pickPack, packState, packVideos, searchText, jstTime, tollFor, isShortVideo } from '../src/packs.js';
 import { merge, stamp } from '../src/merge.js';
 const jst = s => Date.parse(s + ':00+09:00');   // 2026-12-21 is a Monday
 const S = (x = {}) => ({ ...packState({}), ...x });
@@ -48,4 +48,13 @@ test('two devices: links added to the same pack on both are kept; a rename and a
 });
 test('older saved copy gets the starting packs; an emptied list stays empty', () => {
   assert.equal(packState({}).packs.length, 5); assert.equal(packState({ packs: [] }).packs.length, 0); assert.equal(packState({ packs: [] }).packTimes.length, 0);
+});
+test('tolls: Shorts free and the rest full unless changed; a Short goes by the Shorts toll in any pack', () => {
+  assert.equal(tollFor(null, true, 'fitness'), 0); assert.equal(tollFor(null, false, 'fitness'), 1); assert.equal(tollFor({ wdMin: 60 }, false, null), 1);
+  const l = { tolls: { shorts: 0.5, 'pack:fitness': 0, other: 'x' } };
+  assert.equal(tollFor(l, true, 'fitness'), 0.5); assert.equal(tollFor(l, false, 'fitness'), 0); assert.equal(tollFor(l, false, 'lift'), 1); assert.equal(tollFor(l, false, null), 1);
+});
+test('what counts as a Short', () => {
+  const s = (duration, w, h) => isShortVideo({ contentDetails: { duration }, player: { embedWidth: w, embedHeight: h } });
+  assert.ok(s('PT16S', '405', '720')); assert.ok(s('PT3M', '720', '720')); assert.ok(!s('PT3M1S', '405', '720')); assert.ok(!s('PT30S', '1280', '720')); assert.ok(!s('PT1H2S', '405', '720')); assert.ok(!s('P0D', '405', '720')); assert.ok(!isShortVideo({}));
 });

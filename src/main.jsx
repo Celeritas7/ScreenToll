@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import './globals.js';
 import './ds-bundle.js';
 import { merge, mergeMods, stamp, same } from './merge.js';
-import { PACK_KEYS, LIFT, packState, packItemKey, activePack, pickPack, packVideos, searchText, jstTime, jstDay } from './packs.js';
+import { PACK_KEYS, LIFT, packState, packItemKey, activePack, pickPack, packVideos, searchText, jstTime, jstDay, tollOf, tollFor, isShortVideo } from './packs.js';
 const { Button, Chip, TextField, TextArea, TabBar, BottomSheet, ThumbPlaceholder, VideoCard, ChannelRow, StatCard, BudgetPill, InfoBanner, CircularTimer, WeekChart } = window.ScreenTollDesignSystem_002990;
 const BUDGET_MIN = 60, BREAK_MIN = 5, LS = 'screenToll_v2';
 // A video open for less than this didn't really get watched (often the player failed to load), so it isn't marked watched.
@@ -29,6 +29,7 @@ const EMOJIS = ['📁', '🍳', '📚', '🧠', '💪', '🎵', '🎬', '🎮', 
 const localKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 let todayKey = localKey(new Date());
 const vidFrom = u => { const m = String(u).match(/(?:youtu\.be\/|[?&]v=|shorts\/|embed\/|live\/)([\w-]{11})/); return m ? m[1] : null; };
+const SHORT_LINK = /youtube\.com\/shorts\//;
 const listFrom = u => { const m = String(u).match(/[?&]list=([\w-]+)/); return m ? m[1] : null; };
 // ── YouTube Data API helpers. Quota is kept small: playlists cost 1 unit per 50 videos,
 // each channel check costs 1 unit (plus 1 once to look up its channel ID, which is cached).
@@ -110,6 +111,13 @@ async function searchVideos(q, key) {
     const v = it.id.videoId; return { vid: v, url: 'https://www.youtube.com/watch?v=' + v, title: plain(it.snippet.title), channel: plain(it.snippet.channelTitle), thumb: 'https://i.ytimg.com/vi/' + v + '/hqdefault.jpg' };
   });
 }
+// Which of these videos are Shorts: { vid: 1 or 0 }. Costs 1 unit per 50 videos.
+async function findShorts(vids, key) {
+  const j = await ytGet('videos?part=contentDetails,player&maxHeight=720&maxResults=50&id=' + vids.join(','), key), out = Object.fromEntries(vids.map(v => [v, 0]));
+  (j.items || []).forEach(it => { if (isShortVideo(it)) out[it.id] = 1; });
+  return out;
+}
+const SHORTS = 'screenToll_shorts', SHORTS_MAX = 4000;   // device only: videos already looked up
 const FOUND = 'screenToll_packs';   // device only: today's search results and playlist contents for the packs
 const loadFound = () => { let f; try { f = JSON.parse(localStorage.getItem(FOUND)); } catch (e) {} return { kw: (f && f.kw) || {}, pl: (f && f.pl) || {} }; };
 // Runs fn over items with at most n requests in flight.
@@ -243,7 +251,7 @@ function App({ sb, session, access, onSignOut }) {
     curId: null, curIntent: '', sessionSec: 0, extReason: '', undo: null, notice: '',
     day: todayKey, plBusy: {}, checking: false, freshErrs: [], freshAll: false, autoAdded: 0,
     favOpen: false, favTarget: null, favCatInput: '', favFilter: 'All', favInput: '', favAdding: false, favMsg: '', favErr: '',
-    pendingItem: null, curItem: null, packOpen: null, packLink: '', packAdding: false, packErr: '', packMsg: '', packWords: '', packShown: 10
+    pendingItem: null, curItem: null, curRate: 1, packOpen: null, packLink: '', packAdding: false, packErr: '', packMsg: '', packWords: '', packShown: 10
   }));
   const TH = THEMES[st.theme] || THEMES.plaza;
   const lim = limitsFor(st.limits, st.day);
@@ -411,10 +419,10 @@ function App({ sb, session, access, onSignOut }) {
       }
     };
     // Page hidden (screen off, other app, other tab, picture-in-picture outside the app): pause the video, because phones freeze
-    // our clock there and the minutes can't be charged. Also catches Play pressed in the small window. VIP videos are free, so they go on.
+    // our clock there and the minutes can't be charged. Also catches Play pressed in the small window. Free videos go on.
     const pauseIfHidden = () => {
       const s = stRef.current;
-      if (document.visibilityState !== 'hidden' || s.screen !== 'watch' || s.essentials.some(q => q.id === s.curId)) return;
+      if (document.visibilityState !== 'hidden' || s.screen !== 'watch' || !s.curRate || s.essentials.some(q => q.id === s.curId)) return;
       tellPlayer('pauseVideo');
     };
     const onHide = () => [0, 500, 1500, 3500].forEach(ms => ms ? setTimeout(pauseIfHidden, ms) : pauseIfHidden());   // again, in case the player was still loading
@@ -438,8 +446,8 @@ function App({ sb, session, access, onSignOut }) {
         if (s.screen === 'watch') {
           if (!counts) return s;
           const isEss = s.essentials.some(q => q.id === s.curId);
-          if (isEss) return { ...s, sessionSec: s.sessionSec + dt };
-          const used = s.usedSec + dt;
+          if (isEss || !s.curRate) return { ...s, sessionSec: s.sessionSec + dt };
+          const used = s.usedSec + dt * s.curRate;
           if (used >= bud) return { ...s, usedSec: bud, curId: null, curIntent: '', sessionSec: 0, screen: 'lock' };
           return { ...s, usedSec: used, sessionSec: s.sessionSec + dt };
         }
@@ -465,10 +473,10 @@ function App({ sb, session, access, onSignOut }) {
   }, []);
   const minutesLeft = Math.max(0, Math.ceil((budgetSec - st.usedSec) / 60));
   const cur = st.queue.find(q => q.id === st.curId) || st.essentials.find(q => q.id === st.curId) || st.playlists.flatMap(p => p.items).find(q => q.id === st.curId) || (st.curItem && st.curItem.id === st.curId ? st.curItem : undefined);
-  const curIsEss = st.essentials.some(q => q.id === st.curId);
+  const curIsEss = st.essentials.some(q => q.id === st.curId), curFree = curIsEss || !st.curRate;   // free = its toll is set to Free
   const playerNote = player.other ? 'Suggested videos don\'t play here. To watch one, add it to your queue.'
-    : player.error ? 'YouTube can\'t play this video here.' + (curIsEss ? '' : ' No minutes are being used.')
-    : player.slow && !player.started ? 'Video isn\'t playing.' + (curIsEss ? '' : ' No minutes used.') : '';
+    : player.error ? 'YouTube can\'t play this video here.' + (curFree ? '' : ' No minutes are being used.')
+    : player.slow && !player.started ? 'Video isn\'t playing.' + (curFree ? '' : ' No minutes used.') : '';
   const intentReady = !!(st.intentChip || st.intentText.trim());
   const fmt = sec => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
   const headerByTab = { today: TH.sign === 'plain' ? "Today's picks" : "Today's lane", essentials: '★ VIP Lane', channels: 'Your channels', stats: 'Your week', settings: 'Settings', saved: '♥ Your favourites', packs: 'Mood packs' };
@@ -640,7 +648,7 @@ function App({ sb, session, access, onSignOut }) {
       if (vid) {
         const url = 'https://www.youtube.com/watch?v=' + vid; let title = 'YouTube video', channel = 'YouTube';
         try { const j = await (await fetch('https://noembed.com/embed?url=' + encodeURIComponent(url))).json(); if (j.title) title = j.title; if (j.author_name) channel = j.author_name; } catch (e) {}
-        items[i] = { pack: id, vid, url, title, channel, thumb: 'https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg' };
+        items[i] = { pack: id, vid, url, title, channel, thumb: 'https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg', ...(SHORT_LINK.test(u) && { short: true }) };
       } else if (pid) {
         if (!st.apiKey) { errs.push('Playlist links need YouTube access set up first. See Settings.'); return; }
         try { const r = await fetchPlaylist(pid, st.apiKey); keepFound('pl', pid, { on: jstDay(Date.now()), items: r.items.slice(0, 200) }); items[i] = { pack: id, pid, url: 'https://www.youtube.com/playlist?list=' + pid, title: r.title || 'YouTube playlist', count: r.items.length }; }
@@ -656,7 +664,7 @@ function App({ sb, session, access, onSignOut }) {
     });
   };
   const dropPackItem = x => setSt(s => ({ ...s, packItems: s.packItems.filter(y => packItemKey(y) !== packItemKey(x)), undo: { id: Date.now(), label: 'Removed ' + x.title, back: { packItems: [x] } } }));
-  const keepInPack = v => setSt(s => ({ ...s, packItems: s.packItems.some(x => x.pack === pack.id && x.vid === v.vid) ? s.packItems : [{ pack: pack.id, vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb }, ...s.packItems] }));
+  const keepInPack = v => setSt(s => ({ ...s, packItems: s.packItems.some(x => x.pack === pack.id && x.vid === v.vid) ? s.packItems : [{ pack: pack.id, vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb, ...(v.short && { short: true }) }, ...s.packItems] }));
   const hideFromPack = v => { const k = pack.id + ':' + v.vid; setSt(s => ({ ...s, packHidden: [...s.packHidden.filter(x => x !== k), k].slice(-HIDDEN_MAX) })); };
   const editPack = (id, x) => setSt(s => ({ ...s, packs: s.packs.map(p => p.id === id ? { ...p, ...x } : p) }));
   const openPack = p => setSt(s => ({ ...s, packOpen: s.packOpen === p.id ? null : p.id, packWords: p.words || '', packLink: '', packErr: '', packMsg: '' }));
@@ -731,7 +739,7 @@ function App({ sb, session, access, onSignOut }) {
     try { const r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent(url)); const j = await r.json(); if (j.title) title = j.title; if (j.author_name) channel = j.author_name; } catch (e) {}
     setSt(s => s.queue.some(q => q.vid === vid) || s.essentials.some(q => q.vid === vid)
       ? { ...s, adding: false, videoInput: '', addErr: 'Already in your queue.' }
-      : { ...s, adding: false, videoInput: '', queue: [{ id: Date.now(), vid, url, title, channel, thumb: 'https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg' }, ...s.queue] });
+      : { ...s, adding: false, videoInput: '', queue: [{ id: Date.now(), vid, url, title, channel, thumb: 'https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg', ...(SHORT_LINK.test(raw) && { short: true }) }, ...s.queue] });
   };
   const addChannel = async () => {
     const t = st.channelInput.trim(); if (!t) return;
@@ -793,6 +801,34 @@ function App({ sb, session, access, onSignOut }) {
   React.useEffect(() => { if (st.screen !== 'watch') leaveFull(); }, [st.screen]);   // out of minutes, or a break started on another device
   const goWatch = id => { setSt(s => ({ ...s, intentOpen: false, screen: 'gate', curId: id, sessionSec: 0 })); setTimeout(() => setSt(s => s.screen === 'gate' ? { ...s, screen: 'watch' } : s), 1500); };
   const startEssential = id => TH.gate === 'none' ? setSt(s => ({ ...s, screen: 'watch', curId: id, sessionSec: 0 })) : goWatch(id);
+  // Shorts are looked up for the videos on offer, once each. Until YouTube answers, a video counts as a normal one.
+  const [shorts, setShorts] = React.useState(() => { try { return JSON.parse(localStorage.getItem(SHORTS)) || {}; } catch (e) { return {}; } });
+  const asked = React.useRef(new Set());
+  const offered = pack ? packVids : [...st.queue, ...(st.playlists.find(p => p.id === st.openPlaylist) || { items: [] }).items];
+  const unknown = offered.filter(v => v.vid && !v.short && shorts[v.vid] === undefined && !asked.current.has(v.vid)).map(v => v.vid);
+  React.useEffect(() => {
+    if (!st.apiKey || sync === 'loading' || !unknown.length) return;
+    const vids = [...new Set(unknown)], parts = []; vids.forEach(v => asked.current.add(v));
+    while (vids.length) parts.push(vids.splice(0, 50));
+    pool(parts, 2, async ps => {
+      try {
+        const got = await findShorts(ps, st.apiKey);
+        setShorts(m => { const n = Object.fromEntries(Object.entries({ ...m, ...got }).slice(-SHORTS_MAX)); try { localStorage.setItem(SHORTS, JSON.stringify(n)); } catch (e) {} return n; });
+      } catch (e) { setTimeout(() => ps.forEach(v => asked.current.delete(v)), 10 * 60000); return false; }   // asked again later
+    });
+  }, [unknown.join(' '), !!st.apiKey, sync === 'loading']);
+  const isShort = v => !!v.short || shorts[v.vid] === 1;
+  // What a video costs, for its card, and what its button does.
+  const toll = v => {
+    const short = isShort(v), rate = tollFor(st.limits, short, pack && pack.id), shut = isLocked && rate > 0;
+    return { costLabel: (short ? 'Short · ' : '') + (!rate ? 'Uses no minutes' : rate < 1 ? 'Counts half the minutes you watch' : short ? 'Counts minute-for-minute' : 'Counts minute-for-minute while you watch'),
+      actionLabel: shut ? 'Opens at midnight' : rate ? TH.pay : TH.vipWatch, actionDisabled: shut,
+      onAction: () => {
+        if (shut) return;
+        if (rate) return setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, pendingItem: v, curRate: rate, intentChip: null, intentText: '' }));
+        setSt(s => ({ ...s, curItem: v, curRate: 0, curIntent: '' })); startEssential(v.id);
+      } };
+  };
   const openGate = () => setSt(s => {
     const id = s.pendingId;
     const intent = s.intentChip || s.intentText.trim();
@@ -805,9 +841,10 @@ function App({ sb, session, access, onSignOut }) {
   const finishWatch = countIt => setSt(s => {
     if (curIsEss) return { ...s, watched: s.sessionSec >= MIN_WATCH_SEC ? addWatched(s.watched, s.essentials.find(q => q.id === s.curId)) : s.watched, curId: null, curIntent: '', sessionSec: 0, screen: isLocked ? 'lock' : 'home' };
     if (!countIt) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home' };
-    if (s.sessionSec < MIN_WATCH_SEC && !player.most) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: (s.intents || []).slice(0, -1), notice: 'Open for under a minute, so it isn\'t marked as watched.' + (s.queue.some(q => q.id === s.curId) ? ' The video is still in your queue.' : '') };
+    if (s.sessionSec < MIN_WATCH_SEC && !player.most) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: s.curRate ? (s.intents || []).slice(0, -1) : s.intents, notice: 'Open for under a minute, so it isn\'t marked as watched.' + (s.queue.some(q => q.id === s.curId) ? ' The video is still in your queue.' : '') };
     const done = s.queue.find(q => q.id === s.curId) || s.playlists.flatMap(p => p.items).find(q => q.id === s.curId) || (s.curItem && s.curItem.id === s.curId ? s.curItem : undefined);
     const over = { ...s, watched: addWatched(s.watched, done), curId: null, curIntent: '', sessionSec: 0, videosWatched: s.videosWatched + 1, queue: s.queue.filter(q => q.id !== s.curId), intentChip: null, intentText: '' };
+    if (!s.curRate) return { ...over, screen: 'home', notice: 'Marked as watched.' };   // a free video costs no break either
     // The break is for a video seen in full. Leaving one early goes straight back to the queue.
     if (!player.most) return { ...over, screen: 'home', notice: 'Marked as watched. No break, because you left before the end.' };
     return { ...over, breaksTaken: s.breaksTaken + 1, screen: 'break', breakLeft: BREAK_MIN * 60, breakUntil: Date.now() + BREAK_MIN * 60000 };
@@ -899,16 +936,15 @@ function App({ sb, session, access, onSignOut }) {
             <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
               {packLinkBox(pack.id)}
               {st.notice && <div role="status" onClick={() => setSt(s => ({ ...s, notice: '' }))} style={{ cursor: 'pointer' }}><InfoBanner dot={false}>{st.notice} <b>✕</b></InfoBanner></div>}
-              {isLocked && <InfoBanner tone="accent" dot={false}>Today's minutes are used up. These open again at midnight.</InfoBanner>}
+              {isLocked && <InfoBanner tone="accent" dot={false}>Today's minutes are used up. Free videos stay open; the rest open again at midnight.</InfoBanner>}
               {packLoad.busy && <InfoBanner dot={false}>Looking for videos…</InfoBanner>}
               {packLoad.err && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}><InfoBanner tone="accent" dot={false}>{"Couldn't get everything for this pack. " + packLoad.err}</InfoBanner><Button variant="secondary" shape="rounded" size="sm" onClick={loadPack}>Try again</Button></div>}
               {!packLoad.busy && !packLoad.err && !packVids.length && <InfoBanner dot={false}>This pack is empty. Paste a link above, or give it search words under Packs.</InfoBanner>}
               <div className="st-cards">
               {packVids.slice(0, st.packShown).map(v => { const saved = st.packItems.find(x => x.pack === pack.id && x.vid === v.vid); return <VideoCard key={v.id} title={v.title} channel={v.channel} link={v.url} thumb={v.thumb}
                 badge={v.from === 'found' ? 'Found by your search words' : v.from === 'playlist' ? 'From your playlist' : undefined}
-                costLabel="Counts minute-for-minute while you watch" actionLabel={isLocked ? 'Opens at midnight' : TH.pay} actionDisabled={isLocked}
-                actions={[...(saved ? [{ label: 'Remove from pack', faint: true, onClick: () => dropPackItem(saved) }] : [{ label: '+ Keep in pack', onClick: () => keepInPack(v) }, { label: 'Not for this pack', faint: true, onClick: () => hideFromPack(v) }]), { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }]}
-                onAction={() => !isLocked && setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, pendingItem: v, intentChip: null, intentText: '' }))} />; })}
+                {...toll(v)}
+                actions={[...(saved ? [{ label: 'Remove from pack', faint: true, onClick: () => dropPackItem(saved) }] : [{ label: '+ Keep in pack', onClick: () => keepInPack(v) }, { label: 'Not for this pack', faint: true, onClick: () => hideFromPack(v) }]), { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }]} />; })}
               </div>
               {packVids.length > st.packShown && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => setSt(s => ({ ...s, packShown: s.packShown + 10 }))}>Show 10 more</Button>}
               <Button variant="secondary" shape="rounded" size="lg" block onClick={() => usePack(null)}>Show all videos</Button>
@@ -981,13 +1017,12 @@ function App({ sb, session, access, onSignOut }) {
                 </div>
                 {pl.err && !st.plBusy[pl.id] && <InfoBanner tone="accent" dot={false}>Couldn't update this playlist: {pl.err} The videos below are from the last update.</InfoBanner>}
                 {pl.more && <InfoBanner dot={false}>Showing the first {pl.count} videos of this playlist.</InfoBanner>}
-                {isLocked && <InfoBanner tone="accent" dot={false}>Today's toll is paid. These open again at midnight.</InfoBanner>}
+                {isLocked && <InfoBanner tone="accent" dot={false}>Today's toll is paid. Free videos stay open; the rest open again at midnight.</InfoBanner>}
                 <div className="st-cards">
                 {pl.items.map(v => <VideoCard key={v.id} title={v.title} channel={v.channel} link={v.url} thumb={v.thumb}
                   badge={(pl.newVids || []).includes(v.vid) ? 'New today' : undefined}
-                  costLabel="Counts minute-for-minute while you watch" actionLabel={isLocked ? 'Opens at midnight' : TH.pay} actionDisabled={isLocked}
-                  actions={[{ label: st.queue.some(q => q.vid === v.vid) ? 'In queue ✓' : '+ Add to queue', onClick: () => setSt(s => s.queue.some(q => q.vid === v.vid) ? s : { ...s, queue: [{ ...v, id: Date.now() }, ...s.queue] }) }, { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }]}
-                  onAction={() => !isLocked && setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, intentChip: null, intentText: '' }))} />)}
+                  {...toll(v)}
+                  actions={[{ label: st.queue.some(q => q.vid === v.vid) ? 'In queue ✓' : '+ Add to queue', onClick: () => setSt(s => s.queue.some(q => q.vid === v.vid) ? s : { ...s, queue: [{ ...v, id: Date.now() }, ...s.queue] }) }, { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }]} />)}
                 </div>
               </React.Fragment> : null; })()}
               {!st.openPlaylist && <React.Fragment>
@@ -1009,16 +1044,14 @@ function App({ sb, session, access, onSignOut }) {
               </button>}
               {st.notice && <div role="status" onClick={() => setSt(s => ({ ...s, notice: '' }))} style={{ cursor: 'pointer' }}><InfoBanner dot={false}>{st.notice} <b>✕</b></InfoBanner></div>}
               {isLocked && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <InfoBanner tone="accent" dot={false}>{TH.sign === 'plain' ? 'Toll paid for today — the queue unlocks at midnight. ★ VIP Lane stays open.' : '■ LANE CLOSED ■ — toll paid for today; the queue reopens at midnight. ★ VIP Lane stays open.'}</InfoBanner>
+                <InfoBanner tone="accent" dot={false}>{TH.sign === 'plain' ? 'Toll paid for today — the queue unlocks at midnight. ★ VIP Lane and free videos stay open.' : '■ LANE CLOSED ■ — toll paid for today; the queue reopens at midnight. ★ VIP Lane and free videos stay open.'}</InfoBanner>
                 {st.essentials.length > 0 && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => setSt(s => ({ ...s, tab: 'essentials' }))}>Go to ★ VIP Lane</Button>}
               </div>}
               <div className="st-cards">
               {st.queue.map(v => <VideoCard key={v.id} title={v.title} channel={v.channel} link={v.url} thumb={v.thumb}
                 badge={[v.auto && 'New from your channels', v.downloaded && '⬇ On your device'].filter(Boolean).join(' · ') || undefined}
-                costLabel="Counts minute-for-minute while you watch"
-                actionLabel={isLocked ? 'Opens at midnight' : TH.pay} actionDisabled={isLocked}
-                actions={[{ label: '✓ Watched', onClick: () => markWatched(v) }, { label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'queue') }, { label: '★ Move to VIP Lane', onClick: () => setSt(s => ({ ...s, essOpen: true, essPendingId: v.id, essReason: '' })) }, { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }, { label: 'Remove', faint: true, onClick: () => removeQueued(v) }]}
-                onAction={() => !isLocked && setSt(s => ({ ...s, intentOpen: true, pendingId: v.id, intentChip: null, intentText: '' }))} />)}
+                {...toll(v)}
+                actions={[{ label: '✓ Watched', onClick: () => markWatched(v) }, { label: v.downloaded ? '⬇ Downloaded ✓' : '⬇ Mark downloaded', onClick: () => toggleDl(v.id, 'queue') }, { label: '★ Move to VIP Lane', onClick: () => setSt(s => ({ ...s, essOpen: true, essPendingId: v.id, essReason: '' })) }, { label: favOf(v) ? '♥ Saved' : '♡ Save', onClick: () => openFav(v) }, { label: 'Remove', faint: true, onClick: () => removeQueued(v) }]} />)}
               </div>
               {TH.stripes && <div style={{ background: 'var(--surface-card)', borderRadius: 16, padding: '12px 16px', boxShadow: 'var(--shadow-rest)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 11, fontWeight: 800, color: T.muted }}><span style={{ whiteSpace: 'nowrap' }}>TOLL METER</span><span style={{ whiteSpace: 'nowrap' }}>{Math.floor(st.usedSec / 60)} / {Math.round(budgetSec / 60)} MIN USED</span></div>
@@ -1108,22 +1141,33 @@ function App({ sb, session, access, onSignOut }) {
                 <Button variant="secondary" shape="rounded" size="lg" onClick={leaveLane}>Sign out</Button>
               </div>
               {(() => { const cur = { ...LIMITS, ...(st.limits || {}) }, next = st.limitsNext ? { ...LIMITS, ...st.limitsNext } : cur;
-                const bump = (k, d, lo, hi) => setSt(s => { const base = { ...LIMITS, ...(s.limits || {}), ...(s.limitsNext || {}) }; const v = Math.min(hi, Math.max(lo, base[k] + d)); const nx = { ...base, [k]: v }; const same = ['wdMin', 'weMin'].every(x => nx[x] === ({ ...LIMITS, ...(s.limits || {}) })[x]); return { ...s, limitsNext: same ? null : { ...nx, from: s.day } }; });
+                const cats = [['shorts', '📱 Shorts, in any pack'], ...st.packs.map(p => ['pack:' + p.id, p.icon + ' ' + packName(p)]), ['other', '🎬 Everything else']];
+                const edit = fn => setSt(s => { const was = { ...LIMITS, ...(s.limits || {}) }, base = { ...was, ...(s.limitsNext || {}) }, nx = { ...base, ...fn(base) }; const same = ['wdMin', 'weMin'].every(x => nx[x] === was[x]) && cats.every(([k]) => tollOf(nx, k) === tollOf(was, k)); return { ...s, limitsNext: same ? null : { ...nx, from: s.day } }; });
+                const bump = (k, d, lo, hi) => edit(b => ({ [k]: Math.min(hi, Math.max(lo, b[k] + d)) }));
                 const step = (k, d, lo, hi, text, what) => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                  <Button variant="secondary" shape="rounded" size="sm" onClick={() => bump(k, -d, lo, hi)} aria-label={'Fewer ' + what}>−</Button>
+                  <Button variant="secondary" shape="rounded" size="sm" onClick={() => bump(k, -d, lo, hi)} ariaLabel={'Fewer ' + what}>−</Button>
                   <div style={{ minWidth: 68, textAlign: 'center', fontSize: 14, fontWeight: 800, color: T.strong, whiteSpace: 'nowrap' }}>{text}</div>
-                  <Button variant="secondary" shape="rounded" size="sm" onClick={() => bump(k, d, lo, hi)} aria-label={'More ' + what}>+</Button>
+                  <Button variant="secondary" shape="rounded" size="sm" onClick={() => bump(k, d, lo, hi)} ariaLabel={'More ' + what}>+</Button>
                 </div>;
                 const row = (label, mk) => <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ fontSize: 13, fontWeight: 800, color: T.muted }}>{label}</div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between' }}>{step(mk, 15, 15, 240, next[mk] + ' min', 'minutes')}</div>
                 </div>;
-                return <div style={{ background: 'var(--surface-card)', borderRadius: 18, padding: 16, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: 'var(--shadow-rest)' }} data-screen-label="Daily toll">
+                return <React.Fragment><div style={{ background: 'var(--surface-card)', borderRadius: 18, padding: 16, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: 'var(--shadow-rest)' }} data-screen-label="Daily toll">
                   <div style={{ fontSize: 14, fontWeight: 800, color: T.strong }}>Your daily toll</div>
                   {row('Mon – Fri', 'wdMin')}
                   {row('Sat & Sun', 'weMin')}
                   <div style={{ fontSize: 12, fontWeight: 600, color: T.muted, lineHeight: 1.5 }}>{st.limitsNext ? 'Changes start tomorrow. Today stays at ' + lim.min + ' min, any number of videos.' : 'Today: ' + lim.min + ' min, any number of videos. Changes start the next day.'}</div>
-                </div>; })()}
+                </div>
+                <div className="st-panel" data-screen-label="Toll by category">
+                  <h3>Toll by category</h3>
+                  <p>Choose what uses up your minutes. Free videos also skip the {BREAK_MIN}-minute break and stay open after your minutes run out.</p>
+                  {cats.map(([k, name]) => { const now = tollOf(cur, k), then = tollOf(next, k), say = v => v === 1 ? 'Full' : v ? 'Half' : 'Free'; return <div key={k} role="group" aria-label={'Toll for ' + name} className="st-tollrow">
+                    <div>{name}{now !== then && <small> {say(now)} today, {say(then)} from tomorrow</small>}</div>
+                    <div style={{ display: 'flex', gap: 6 }}>{[1, 0.5, 0].map(v => <Chip key={v} label={say(v)} selected={then === v} onClick={() => edit(b => ({ tolls: { ...(b.tolls || {}), [k]: v } }))} />)}</div>
+                  </div>; })}
+                  <p>Changes start the next day, like your daily minutes. VIP videos are always free.</p>
+                </div></React.Fragment>; })()}
               <div style={{ background: 'var(--surface-card)', borderRadius: 18, padding: 16, display: 'flex', flexDirection: 'column', gap: 10, boxShadow: 'var(--shadow-rest)' }}>
                 <div style={{ fontSize: 14, fontWeight: 800, color: T.strong }}>App theme</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -1220,19 +1264,19 @@ function App({ sb, session, access, onSignOut }) {
       </div>}
       {st.screen === 'gate' && <div style={{ display: 'flex', flexDirection: 'column', flex: 1, alignItems: 'center', justifyContent: 'center', gap: 26 }} data-screen-label="Toll gate">
         {TH.gate === 'stamp' ? <div style={{ background: '#fff', borderRadius: 12, padding: '18px 22px', boxShadow: '0 10px 26px rgba(60,40,20,.18)', position: 'relative' }}>
-          <div style={{ fontFamily: 'monospace', fontSize: 11, color: '#8A7E70', fontWeight: 700, lineHeight: 1.8 }}>SCREEN TOLL — TICKET<br/>LANE ....... {curIsEss ? 'VIP' : '1'}<br/>DATE ....... {todayKey}</div>
-          <div style={{ position: 'absolute', right: 10, bottom: 10, border: '3px solid #B0563C', color: '#B0563C', borderRadius: 6, padding: '2px 8px', fontSize: 13, fontWeight: 800, animation: 'stampIn .9s ease forwards', letterSpacing: '0.08em' }}>{curIsEss ? 'VIP' : 'PAID'}</div>
+          <div style={{ fontFamily: 'monospace', fontSize: 11, color: '#8A7E70', fontWeight: 700, lineHeight: 1.8 }}>SCREEN TOLL — TICKET<br/>LANE ....... {curIsEss ? 'VIP' : curFree ? 'FREE' : '1'}<br/>DATE ....... {todayKey}</div>
+          <div style={{ position: 'absolute', right: 10, bottom: 10, border: '3px solid #B0563C', color: '#B0563C', borderRadius: 6, padding: '2px 8px', fontSize: 13, fontWeight: 800, animation: 'stampIn .9s ease forwards', letterSpacing: '0.08em' }}>{curIsEss ? 'VIP' : curFree ? 'FREE' : 'PAID'}</div>
         </div> : <div style={{ width: 240, height: 130, position: 'relative' }}>
           <div style={{ position: 'absolute', bottom: 0, left: 8, width: 18, height: 78, background: TH.sign === 'plaza' ? '#2E2A22' : '#D8CFC2', borderRadius: 4 }}></div>
           <div style={{ position: 'absolute', bottom: 62, left: 17, width: 205, height: 18, borderRadius: 9, transformOrigin: '9px 9px', animation: 'gateLift 1.3s ease forwards', background: STRIPE }}></div>
         </div>}
-        <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--accent-text-deep)', letterSpacing: '0.06em', textAlign: 'center' }}>{curIsEss ? "★ VIP — gate's always open" : TH.gate === 'stamp' ? 'Ticket punched — head on in…' : 'Toll accepted — gate lifting…'}</div>
+        <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--accent-text-deep)', letterSpacing: '0.06em', textAlign: 'center' }}>{curIsEss ? "★ VIP — gate's always open" : curFree ? 'Free — gate lifting…' : TH.gate === 'stamp' ? 'Ticket punched — head on in…' : 'Toll accepted — gate lifting…'}</div>
       </div>}
       {st.screen === 'watch' && <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} data-screen-label="Watching">
         {curIsEss && <div style={{ padding: '10px 24px', background: 'var(--accent-tint)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
           <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--accent-text-deep)' }}>★ VIP Lane — rides free of your toll</div>
         </div>}
-        {!curIsEss && st.usedSec >= budgetSec * 0.8 && <div style={{ padding: '10px 24px', background: 'var(--accent-tint)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+        {!curFree && st.usedSec >= budgetSec * 0.8 && <div style={{ padding: '10px 24px', background: 'var(--accent-tint)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
           <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--accent)', animation: 'sipPulse 1.5s ease-in-out infinite' }}></div>
           <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--accent-text-deep)' }}>{minutesLeft} min left today — wrap up soon</div>
         </div>}
@@ -1243,7 +1287,7 @@ function App({ sb, session, access, onSignOut }) {
           {full && !bar && <div className="st-fulltap" onClick={showBar} onPointerMove={mouseShow}></div>}
           {full && <div className={"st-fullbar" + (bar ? "" : " st-hidden")}>
             <button type="button" onClick={leaveFull} onFocus={showBar}>✕ Exit</button>
-            <div>{curIsEss ? '★ VIP · uses no minutes' : fmt(Math.max(0, budgetSec - st.usedSec)) + ' left'}</div>
+            <div>{curFree ? (curIsEss ? '★ VIP · ' : 'Free · ') + 'uses no minutes' : fmt(Math.max(0, budgetSec - st.usedSec)) + ' left'}</div>
           </div>}
         </div>
         {cur && cur.vid && <div style={{ margin: '10px 24px 0', display: 'flex', justifyContent: 'flex-end' }}><Button variant="secondary" shape="rounded" size="sm" onClick={goFull}>⛶ Full screen</Button></div>}
@@ -1258,22 +1302,22 @@ function App({ sb, session, access, onSignOut }) {
         </div>
         <div style={{ margin: '18px 24px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--surface-card)', borderRadius: 16, padding: '12px 16px', boxShadow: 'var(--shadow-rest)' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, letterSpacing: '0.06em' }}>{curIsEss ? '★ VIP — RIDES FREE' : TH.gate === 'none' ? 'This session' : player.on ? 'METER RUNNING' : 'METER STOPPED'}</div>
-            <div style={{ fontFamily: 'monospace', fontSize: 18, fontWeight: 800, color: T.strong, animation: curIsEss || !player.on || TH.gate === 'none' ? 'none' : 'blinkLed 1.6s infinite' }}>{fmt(st.sessionSec)}</div>
+            <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, letterSpacing: '0.06em' }}>{curIsEss ? '★ VIP — RIDES FREE' : curFree ? 'FREE — NO MINUTES USED' : TH.gate === 'none' ? 'This session' : player.on ? 'METER RUNNING' : 'METER STOPPED'}</div>
+            <div style={{ fontFamily: 'monospace', fontSize: 18, fontWeight: 800, color: T.strong, animation: curFree || !player.on || TH.gate === 'none' ? 'none' : 'blinkLed 1.6s infinite' }}>{fmt(st.sessionSec)}</div>
           </div>
-          {!curIsEss && <div style={{ display: 'flex', flexDirection: 'column', gap: 2, textAlign: 'right' }}>
+          {!curFree && <div style={{ display: 'flex', flexDirection: 'column', gap: 2, textAlign: 'right' }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, letterSpacing: '0.06em' }}>{TH.gate === 'none' ? 'Budget left' : 'BALANCE LEFT'}</div>
             <div style={{ fontFamily: 'monospace', fontSize: 18, fontWeight: 800, color: 'var(--accent-text)' }}>{fmt(Math.max(0, budgetSec - st.usedSec))}</div>
           </div>}
         </div>
         <div style={{ padding: '18px 24px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <Button shape="rounded" size="lg" block onClick={() => finishWatch(true)}>{curIsEss || !player.most ? "I'm done" : TH.gate === 'none' ? "I'm done — start my water break" : "I'm done — pull into the rest area"}</Button>
-          {!curIsEss && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => finishWatch(false)}>Save for later — minutes still counted</Button>}
-          {!curIsEss && <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, textAlign: 'center', lineHeight: 1.5 }}>The {BREAK_MIN}-minute break comes only after you watch a video to the end.</div>}
+          <Button shape="rounded" size="lg" block onClick={() => finishWatch(true)}>{curFree || !player.most ? "I'm done" : TH.gate === 'none' ? "I'm done — start my water break" : "I'm done — pull into the rest area"}</Button>
+          {!curIsEss && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => finishWatch(false)}>{curFree ? 'Save for later' : 'Save for later — minutes still counted'}</Button>}
+          {!curFree && <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, textAlign: 'center', lineHeight: 1.5 }}>The {BREAK_MIN}-minute break comes only after you watch a video to the end.</div>}
           {!curIsEss && st.sessionSec < MIN_WATCH_SEC && <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, textAlign: 'center', lineHeight: 1.5 }}>Video won't play? Leave within the first minute and it stays in your queue.</div>}
           {cur && <Button variant="secondary" shape="rounded" size="md" block onClick={() => openFav(cur)}>{favOf(cur) ? '♥ In your favourites · ' + favOf(cur).cat : '♡ Add to favourites'}</Button>}
         </div>
-        <div style={{ marginTop: 'auto', padding: '18px 24px 22px', textAlign: 'center', fontSize: 12, fontWeight: 700, color: 'var(--text-faint-warm)' }}>{curIsEss ? 'VIP videos use no minutes' : 'Minutes count only while the video plays. It pauses when you leave this page or turn the screen off.'}</div>
+        <div style={{ marginTop: 'auto', padding: '18px 24px 22px', textAlign: 'center', fontSize: 12, fontWeight: 700, color: 'var(--text-faint-warm)' }}>{curIsEss ? 'VIP videos use no minutes' : curFree ? 'This video uses no minutes' : (st.curRate < 1 ? 'This video counts half. ' : '') + 'Minutes count only while the video plays. It pauses when you leave this page or turn the screen off.'}</div>
         </div>
       </div>}
       {st.screen === 'break' && <div style={{ display: 'flex', flexDirection: 'column', flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, background: 'var(--calm-bg)', padding: 32 }} data-screen-label="Rest area">
@@ -1454,7 +1498,7 @@ function Root() {
     return () => { dead = true; };
   }, [sb, session && session.user.id]);   // not on every token refresh: a failed re-check would close the app mid-video
   const signOut = async () => {
-    localStorage.removeItem(LS); localStorage.removeItem(FOUND);
+    localStorage.removeItem(LS); localStorage.removeItem(FOUND); localStorage.removeItem(SHORTS);
     if (sb) await sb.auth.signOut();
     setSession(null); setAccess(undefined);
   };
