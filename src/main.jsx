@@ -8,7 +8,7 @@ import { merge, mergeMods, stamp, same } from './merge.js';
 import { PACK_KEYS, LIFT, packState, packItemKey, activePack, pickPack, packVideos, searchText, jstTime, jstDay, tollOf, tollFor, isShortVideo } from './packs.js';
 const { Button, Chip, TextField, TextArea, TabBar, BottomSheet, ThumbPlaceholder, VideoCard, ChannelRow, StatCard, BudgetPill, InfoBanner, CircularTimer, WeekChart } = window.ScreenTollDesignSystem_002990;
 const BUDGET_MIN = 60, BREAK_MIN = 5, LS = 'screenToll_v2';
-// A video open for less than this didn't really get watched (often the player failed to load), so it isn't marked watched.
+// A video open for less than this didn't really get watched (often the player failed to load), so what he came for isn't kept.
 const MIN_WATCH_SEC = 60;
 // Watched this much of a video = saw it in full. A little slack for credits and gaps in what the player reports.
 const FULL_SHARE = 0.9;
@@ -838,15 +838,15 @@ function App({ sb, session, access, onSignOut }) {
     setTimeout(() => setSt(x => x.screen === 'gate' ? { ...x, screen: 'watch' } : x), 1500);
     return { ...s, ...rec, intentOpen: false, screen: 'gate', curId: id, sessionSec: 0 };
   });
-  const finishWatch = countIt => setSt(s => {
+  const finishWatch = (countIt, markIt) => setSt(s => {
     if (curIsEss) return { ...s, watched: s.sessionSec >= MIN_WATCH_SEC ? addWatched(s.watched, s.essentials.find(q => q.id === s.curId)) : s.watched, curId: null, curIntent: '', sessionSec: 0, screen: isLocked ? 'lock' : 'home' };
     if (!countIt) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home' };
-    if (s.sessionSec < MIN_WATCH_SEC && !player.most) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: s.curRate ? (s.intents || []).slice(0, -1) : s.intents, notice: 'Open for under a minute, so it isn\'t marked as watched.' + (s.queue.some(q => q.id === s.curId) ? ' The video is still in your queue.' : '') };
+    // Left before the end: not watched, so it stays where it was. "Mark as watched" is there for when he is finished with it anyway.
+    if (!player.most && !markIt) return { ...s, curId: null, curIntent: '', sessionSec: 0, screen: 'home', tab: 'today', intents: s.curRate && s.sessionSec < MIN_WATCH_SEC ? (s.intents || []).slice(0, -1) : s.intents,
+      notice: 'Not marked as watched, because you left before the end.' + (s.queue.some(q => q.id === s.curId) ? ' It\'s still in your queue.' : '') };
     const done = s.queue.find(q => q.id === s.curId) || s.playlists.flatMap(p => p.items).find(q => q.id === s.curId) || (s.curItem && s.curItem.id === s.curId ? s.curItem : undefined);
     const over = { ...s, watched: addWatched(s.watched, done), curId: null, curIntent: '', sessionSec: 0, videosWatched: s.videosWatched + 1, queue: s.queue.filter(q => q.id !== s.curId), intentChip: null, intentText: '' };
-    if (!s.curRate) return { ...over, screen: 'home', notice: 'Marked as watched.' };   // a free video costs no break either
-    // The break is for a video seen in full. Leaving one early goes straight back to the queue.
-    if (!player.most) return { ...over, screen: 'home', notice: 'Marked as watched. No break, because you left before the end.' };
+    if (!s.curRate || !player.most) return { ...over, screen: 'home', notice: 'Marked as watched.' };   // the break is only for a paid video seen in full
     return { ...over, breaksTaken: s.breaksTaken + 1, screen: 'break', breakLeft: BREAK_MIN * 60, breakUntil: Date.now() + BREAK_MIN * 60000 };
   });
   React.useEffect(() => { if (player.ended && st.screen === 'watch' && !curIsEss) finishWatch(true); }, [player.ended]);   // seen to the end: the break starts by itself
@@ -869,6 +869,10 @@ function App({ sb, session, access, onSignOut }) {
       <span style={{ display: 'block', maxWidth: '100%', fontSize: 12, fontWeight: 700, color: T.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
     </button>
     <button type="button" aria-label={moreLabel} onClick={onMore} style={{ position: 'absolute', top: 2, right: 2, width: 44, height: 44, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 800, color: 'var(--text-muted)' }}>⋯</button>
+  </div>;
+  // One tap to any pack, at the top of Today.
+  const packTiles = st.packs.length > 0 && <div className="st-tiles" role="group" aria-label="Your packs">
+    {[...st.packs.map(p => [p.id, p.icon, packName(p)]), [null, '📺', 'All videos']].map(([id, icon, name]) => <button type="button" key={id || 'all'} aria-pressed={on.pack === id} onClick={() => on.pack !== id && usePack(id)}><span>{icon}</span><b>{name}</b></button>)}
   </div>;
   const packLinkBox = id => <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
     <div style={{ display: 'flex', gap: 8 }}>
@@ -934,6 +938,7 @@ function App({ sb, session, access, onSignOut }) {
           {pack && st.tab === 'today' && <div data-screen-label="Pack">
             <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>{'Only your ' + packName(pack) + ' pack' + (packVids.length ? ': ' + packVids.length + ' video' + (packVids.length === 1 ? '' : 's') : '') + '.'}</div>
             <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+              {packTiles}
               {packLinkBox(pack.id)}
               {st.notice && <div role="status" onClick={() => setSt(s => ({ ...s, notice: '' }))} style={{ cursor: 'pointer' }}><InfoBanner dot={false}>{st.notice} <b>✕</b></InfoBanner></div>}
               {isLocked && <InfoBanner tone="accent" dot={false}>Today's minutes are used up. Free videos stay open; the rest open again at midnight.</InfoBanner>}
@@ -1003,6 +1008,7 @@ function App({ sb, session, access, onSignOut }) {
             <div style={{ padding: '6px 24px 0', fontSize: 14, color: T.muted, fontWeight: 600 }}>{st.queue.length ? st.queue.length + " picks in your queue. That's the whole feed." : 'Your queue is empty — paste a video you actually want.'}</div>
             <div style={{ padding: '4px 24px 0', fontSize: 12, color: T.muted, fontWeight: 700 }}>{todayLabel} · resets at midnight</div>
             <div style={{ padding: '18px 24px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+              {!st.openPlaylist && packTiles}
               {st.openPlaylist && (() => { const pl = st.playlists.find(p => p.id === st.openPlaylist); return pl ? <React.Fragment>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <BackBtn label="Back to your queue" onClick={() => setSt(s => ({ ...s, openPlaylist: null }))} />
@@ -1312,9 +1318,10 @@ function App({ sb, session, access, onSignOut }) {
         </div>
         <div style={{ padding: '18px 24px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <Button shape="rounded" size="lg" block onClick={() => finishWatch(true)}>{curFree || !player.most ? "I'm done" : TH.gate === 'none' ? "I'm done — start my water break" : "I'm done — pull into the rest area"}</Button>
-          {!curIsEss && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => finishWatch(false)}>{curFree ? 'Save for later' : 'Save for later — minutes still counted'}</Button>}
+          {!curIsEss && !player.most && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => finishWatch(true, true)}>Mark as watched</Button>}
+          {!curIsEss && player.most && <Button variant="secondary" shape="rounded" size="lg" block onClick={() => finishWatch(false)}>{curFree ? 'Save for later' : 'Save for later — minutes still counted'}</Button>}
           {!curFree && <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, textAlign: 'center', lineHeight: 1.5 }}>The {BREAK_MIN}-minute break comes only after you watch a video to the end.</div>}
-          {!curIsEss && st.sessionSec < MIN_WATCH_SEC && <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, textAlign: 'center', lineHeight: 1.5 }}>Video won't play? Leave within the first minute and it stays in your queue.</div>}
+          {!player.most && st.queue.some(q => q.id === st.curId) && <div style={{ fontSize: 12, fontWeight: 700, color: T.muted, textAlign: 'center', lineHeight: 1.5 }}>If you leave before the end, it stays in your queue.</div>}
           {cur && <Button variant="secondary" shape="rounded" size="md" block onClick={() => openFav(cur)}>{favOf(cur) ? '♥ In your favourites · ' + favOf(cur).cat : '♡ Add to favourites'}</Button>}
         </div>
         <div style={{ marginTop: 'auto', padding: '18px 24px 22px', textAlign: 'center', fontSize: 12, fontWeight: 700, color: 'var(--text-faint-warm)' }}>{curIsEss ? 'VIP videos use no minutes' : curFree ? 'This video uses no minutes' : (st.curRate < 1 ? 'This video counts half. ' : '') + 'Minutes count only while the video plays. It pauses when you leave this page or turn the screen off.'}</div>
