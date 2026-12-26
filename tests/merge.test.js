@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { merge, same, stamp } from '../src/merge.js';
 const v = (vid, x = {}) => ({ id: 'i' + vid, vid, title: vid, ...x });
-const doc = (x = {}) => ({ queue: [], essentials: [], favs: [], watched: [], fresh: [], channels: [], playlists: [], freshHidden: [], apiKey: '', theme: 'plaza', freshOn: '', freshStats: null, limits: null, limitsNext: null, folderIcons: {}, history: {},
+const doc = (x = {}) => ({ queue: [], essentials: [], favs: [], watched: [], fresh: [], channels: [], playlists: [], freshHidden: [], apiKey: '', theme: 'plaza', freshOn: '', freshStats: null, limits: null, limitsNext: null, packs: [], packItems: [], packHidden: [], packTimes: [], packAuto: true, packPick: null, folderIcons: {}, history: {},
   usage: { date: 'd', usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], breakUntil: 0 }, ...x });
 const use = u => ({ ...doc().usage, ...u });
 const vids = a => a.map(x => x.vid);
