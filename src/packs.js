@@ -60,7 +60,7 @@ export const jstDay = ms => new Date(ms + JST).toISOString().slice(0, 10);
 // Saved videos first, then saved playlists, then what the search words found. Each video once; ones he hid stay out.
 export function packVideos(s, id, found) {
   const mine = s.packItems.filter(x => x.pack === id), hid = new Set(s.packHidden), seen = new Set(), out = [];
-  const add = (v, from) => { if (seen.has(v.vid) || (from !== 'saved' && hid.has(id + ':' + v.vid))) return; seen.add(v.vid); out.push({ id: 'pk_' + v.vid, vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb, from }); };
+  const add = (v, from) => { if (seen.has(v.vid) || (from !== 'saved' && hid.has(id + ':' + v.vid))) return; seen.add(v.vid); out.push({ id: 'pk_' + v.vid, vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb, ...(v.short && { short: true }), from }); };
   mine.filter(x => x.vid).forEach(v => add(v, 'saved'));
   mine.filter(x => x.pid).forEach(p => ((found.pl[p.pid] || {}).items || []).forEach(v => add(v, 'playlist')));
   const pack = s.packs.find(p => p.id === id), kw = found.kw[id];
@@ -69,3 +69,14 @@ export function packVideos(s, id, found) {
 }
 // "a, b" → "a|b": YouTube reads | as "or", so one search covers all the words.
 export const searchText = words => String(words || '').split(/[,\n]/).map(w => w.trim()).filter(Boolean).join('|');
+
+// Tolls by category: 1 = minute for minute, 0.5 = half, 0 = free. Kept in the limits, so changes start the next day like the daily minutes.
+export const tollOf = (lim, k) => { const v = ((lim && lim.tolls) || {})[k]; return v === 0 || v === 0.5 || v === 1 ? v : k === 'shorts' ? 0 : 1; };
+// A Short goes by the Shorts toll wherever it is; other videos by their pack's, or the one for everything else.
+export const tollFor = (lim, isShort, packId) => tollOf(lim, isShort ? 'shorts' : packId ? 'pack:' + packId : 'other');
+// YouTube has no "this is a Short" mark. A Short is upright or square and at most 3 minutes long.
+export function isShortVideo(it) {
+  const m = /^PT(?:(\d+)M)?(?:(\d+)S)?$/.exec((it.contentDetails && it.contentDetails.duration) || ''), p = it.player || {};
+  const sec = m ? (+m[1] || 0) * 60 + (+m[2] || 0) : 0;
+  return sec > 0 && sec <= 180 && +p.embedWidth > 0 && +p.embedHeight >= +p.embedWidth;
+}

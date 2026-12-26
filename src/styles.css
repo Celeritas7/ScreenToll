@@ -147,3 +147,5 @@ a{color:var(--accent-hex)}a:hover{color:var(--accent-hover-hex)}
 .st-frame .st-days button[aria-pressed=true]{background:#2f8f63;color:#fff}
 .st-times{display:flex;align-items:center;gap:8px;font-weight:700;color:var(--text-muted)}
 @media (max-width:374px){.st-times{gap:4px}.st-times input{font-size:14px;padding:0 5px}}
+.st-tollrow{border-top:1px solid var(--border-hairline);padding-top:12px;display:flex;flex-direction:column;gap:8px;font-size:14px;font-weight:800;color:var(--text-strong)}
+@media (min-width:700px){.st-tollrow{flex-direction:row;align-items:center;justify-content:space-between}}
