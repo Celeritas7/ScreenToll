@@ -7,7 +7,7 @@
 import { packItemKey } from './packs.js';
 const LISTS = { queue: v => v.vid || v.id, essentials: v => v.vid || v.id, favs: v => v.vid || v.id, watched: v => v.vid, fresh: v => v.vid, channels: c => c.url, playlists: p => p.id, freshHidden: x => x,
   packs: p => p.id, packItems: packItemKey, packHidden: x => x, packTimes: t => t.id };
-const SCALARS = ['apiKey', 'theme', 'freshOn', 'freshStats', 'limits', 'limitsNext', 'packAuto', 'packPick'];
+const SCALARS = ['apiKey', 'theme', 'freshOn', 'freshStats', 'limits', 'limitsNext', 'packAuto', 'packPick', 'packSeed'];
 const CAPS = { watched: a => a.slice(0, 1000), freshHidden: a => a.slice(-500), packHidden: a => a.slice(-500) };
 const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
 // Same content, whatever the key order (the database reorders keys). Missing and undefined count as the same.

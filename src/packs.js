@@ -1,13 +1,15 @@
 // Mood packs: which pack is on now, by hand or by the schedule. Schedule times are always Japan time, whatever the phone's clock is set to.
-export const PACK_KEYS = ['packs', 'packItems', 'packHidden', 'packTimes', 'packAuto', 'packPick'];
+export const PACK_KEYS = ['packs', 'packItems', 'packHidden', 'packTimes', 'packAuto', 'packPick', 'packSeed'];
 export const LIFT = 'lift';                      // the pack behind the "I'm feeling dull" button; keeps this id when renamed
+export const LEARN = { id: 'learn', icon: '📚', name: 'Learn and grow', words: '' };   // starts with the creators in his Channels tab, no search words
 const HOUR = 36e5, DAY = 24 * HOUR, JST = 9 * HOUR;   // Japan has no summer time
 export const DEFAULT_PACKS = [
   { id: 'fitness', icon: '💪', name: 'Fitness', words: 'workout motivation, Reacher workout, Reacher fight scene' },
   { id: 'cooking', icon: '🍳', name: 'Cooking', words: 'easy dinner recipe, home cooking' },
   { id: 'focus', icon: '🎯', name: 'Focus', words: 'Tom Cruise edit song, Mission Impossible music video' },
   { id: 'morning', icon: '🌅', name: 'Morning', words: 'motivational songs, morning motivation music' },
-  { id: LIFT, icon: '🎵', name: 'Mood lift', words: 'feel good songs, happy upbeat songs' }
+  { id: LIFT, icon: '🎵', name: 'Mood lift', words: 'feel good songs, happy upbeat songs' },
+  LEARN
 ];
 export const DEFAULT_TIMES = [
   { id: 't_morning', pack: 'morning', days: [0, 1, 2, 3, 4, 5, 6], from: '06:00', to: '09:00' },
@@ -17,7 +19,8 @@ export const DEFAULT_TIMES = [
 // Pack data out of a saved copy. A copy from before packs existed gets the starting packs; packs he deleted stay deleted.
 export const packState = d => ({
   packs: d.packs || DEFAULT_PACKS, packItems: d.packItems || [], packHidden: d.packHidden || [], packTimes: d.packTimes || (d.packs ? [] : DEFAULT_TIMES),
-  packAuto: d.packAuto !== false, packPick: d.packPick || null
+  packAuto: d.packAuto !== false, packPick: d.packPick || null,
+  packSeed: d.packSeed || 0   // 1 = the Learn and grow pack has been added once, so deleting it sticks
 });
 export const packItemKey = x => x.pack + ':' + (x.vid || 'pl_' + x.pid);
 
@@ -57,12 +60,14 @@ export function pickPack(s, id, now) {
 export const jstTime = ms => new Date(ms + JST).toISOString().slice(11, 16);
 export const jstDay = ms => new Date(ms + JST).toISOString().slice(0, 10);
 
-// Saved videos first, then saved playlists, then what the search words found. Each video once; ones he hid stay out.
+// What's new in a pack: its playlists, then its creators' latest uploads (newest first), then what the search words found.
+// Each video once. Saved ones live in the Saved tab, and ones he watched or removed stay out.
 export function packVideos(s, id, found) {
-  const mine = s.packItems.filter(x => x.pack === id), hid = new Set(s.packHidden), seen = new Set(), out = [];
-  const add = (v, from) => { if (seen.has(v.vid) || (from !== 'saved' && hid.has(id + ':' + v.vid))) return; seen.add(v.vid); out.push({ id: 'pk_' + v.vid, vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb, ...(v.short && { short: true }), from }); };
-  mine.filter(x => x.vid).forEach(v => add(v, 'saved'));
-  mine.filter(x => x.pid).forEach(p => ((found.pl[p.pid] || {}).items || []).forEach(v => add(v, 'playlist')));
+  const seen = new Set([...s.packItems, ...(s.favs || []), ...(s.watched || [])].map(x => x.vid)), hid = new Set(s.packHidden), out = [];
+  const add = (v, from) => { if (seen.has(v.vid) || hid.has(id + ':' + v.vid)) return; seen.add(v.vid); out.push({ id: 'pk_' + v.vid, vid: v.vid, url: v.url, title: v.title, channel: v.channel, thumb: v.thumb, from }); };
+  const lists = s.packItems.filter(x => x.pack === id && x.pid), items = p => (found.pl[p.pid] || {}).items || [];
+  lists.filter(p => !p.creator).forEach(p => items(p).forEach(v => add(v, 'playlist')));
+  lists.filter(p => p.creator).flatMap(items).sort((a, b) => (Date.parse(b.published) || 0) - (Date.parse(a.published) || 0)).forEach(v => add(v, 'creator'));
   const pack = s.packs.find(p => p.id === id), kw = found.kw[id];
   if (pack && kw && kw.words === searchText(pack.words)) kw.items.forEach(v => add(v, 'found'));
   return out;
