@@ -149,3 +149,9 @@ a{color:var(--accent-hex)}a:hover{color:var(--accent-hover-hex)}
 @media (max-width:374px){.st-times{gap:4px}.st-times input{font-size:14px;padding:0 5px}}
 .st-tollrow{border-top:1px solid var(--border-hairline);padding-top:12px;display:flex;flex-direction:column;gap:8px;font-size:14px;font-weight:800;color:var(--text-strong)}
 @media (min-width:700px){.st-tollrow{flex-direction:row;align-items:center;justify-content:space-between}}
+.st-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.st-frame .st-tiles button{min-height:68px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;background:var(--surface-card);border:2px solid transparent;border-radius:16px;box-shadow:var(--shadow-rest);color:var(--text-strong)}
+.st-tiles span{font-size:22px;line-height:1}
+.st-tiles b{max-width:100%;font-size:13px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-frame .st-tiles button[aria-pressed=true]{border-color:#2f8f63}
+@media (min-width:700px){.st-tiles{grid-template-columns:repeat(6,minmax(0,1fr))}}
