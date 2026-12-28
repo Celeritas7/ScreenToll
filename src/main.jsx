@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { createClient } from '@supabase/supabase-js';
 import './globals.js';
 import './ds-bundle.js';
-import { merge, mergeMods, stamp, same, FREE, freeOf } from './merge.js';
+import { merge, mergeMods, stamp, same, keepUnknown, FREE, freeOf } from './merge.js';
 import { PACK_KEYS, LIFT, LEARN, packState, packItemKey, activePack, pickPack, packVideos, searchText, jstTime, jstDay, tollOf, tollFor, isShortVideo } from './packs.js';
 const { Button, Chip, TextField, TextArea, TabBar, BottomSheet, ThumbPlaceholder, VideoCard, ChannelRow, StatCard, BudgetPill, InfoBanner, CircularTimer, WeekChart } = window.ScreenTollDesignSystem_002990;
 const BUDGET_MIN = 60, BREAK_MIN = 5, LS = 'screenToll_v2';
@@ -294,6 +294,15 @@ function App({ sb, session, access, onSignOut }) {
   };
   const hasData = d => ['queue', 'essentials', 'channels', 'playlists', 'favs', 'packItems'].some(k => d[k].length);
   const table = () => sb.from(STATE_TABLE);
+  // New day while the app is open: file yesterday in history and start a fresh budget. Also done right before each sync: a device still on
+  // yesterday would read the other one's fresh day as yesterday's total and save zeros over it.
+  const rollDay = (run = f => f()) => {
+    const k = localKey(new Date());
+    if (k === todayKey) return;
+    const old = todayKey;
+    todayKey = k;
+    run(() => setSt(s => ({ ...s, day: k, history: { ...s.history, [old]: { min: Math.round(s.usedSec / 60), vids: s.videosWatched, breaks: s.breaksTaken, intents: s.intents, ...freeOf(s) } }, ...freeOf(null, true), usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], extReason: '', breakUntil: 0, screen: s.screen === 'lock' || s.screen === 'break' ? 'home' : s.screen, ...(s.limitsNext ? { limits: s.limitsNext, limitsNext: null } : {}) })));
+  };
   const syncNow = () => {
     const c = C.current; clearTimeout(c.timer); c.timer = null;
     if (c.queued) return c.line;                // one is already waiting its turn and will pick this up
@@ -304,7 +313,7 @@ function App({ sb, session, access, onSignOut }) {
         const { data: row, error } = await table().select('data,updated_at').eq('user_id', session.user.id).maybeSingle();
         if (c.dead) return;
         if (error) { setSync('error'); return; }   // nothing is written over a cloud copy we haven't seen
-        let raw = row && row.data && Object.keys(row.data).length ? row.data : null; const mine = snapshot(stRef.current);
+        let raw = row && row.data && Object.keys(row.data).length ? row.data : null; rollDay(flushSync); const mine = snapshot(stRef.current);
         // Saved by an older version, which drops the pack data it doesn't know. That isn't a deletion: put them back as last known.
         const lost = raw ? PACK_KEYS.filter(k => raw[k] === undefined) : [], noPacks = lost.length > 0;
         if (noPacks) { const from = c.base && c.base.packs ? c.base : mine; raw = { ...raw, ...Object.fromEntries(lost.map(k => [k, from[k]])) }; }
@@ -316,7 +325,7 @@ function App({ sb, session, access, onSignOut }) {
         const mods = mergeMods(theirMods, c.mods);
         if (!theirs || noPacks || !same(next, theirs)) {
           const id = Math.random().toString(36).slice(2, 12), stampAt = new Date().toISOString();
-          const body = { data: { ...next, mods, saves: [...((raw && raw.saves) || []), id].slice(-20) }, updated_at: stampAt };
+          const body = { data: { ...keepUnknown(raw, next), mods, saves: [...((raw && raw.saves) || []), id].slice(-20) }, updated_at: stampAt };
           c.sent = { id, copy: mine }; saveLocal();
           const res = row ? await table().update(body).eq('user_id', session.user.id).eq('updated_at', row.updated_at).select('updated_at')
             : await table().insert({ user_id: session.user.id, ...body }).select('updated_at');
@@ -365,19 +374,11 @@ function App({ sb, session, access, onSignOut }) {
     onSignOut();
   };
   React.useEffect(() => {
-    // New day while the app is open: file yesterday in history and start a fresh budget.
-    const rollDay = () => {
-      const k = localKey(new Date());
-      if (k === todayKey) return;
-      const old = todayKey;
-      todayKey = k;
-      setSt(s => ({ ...s, day: k, history: { ...s.history, [old]: { min: Math.round(s.usedSec / 60), vids: s.videosWatched, breaks: s.breaksTaken, intents: s.intents, ...freeOf(s) } }, ...freeOf(null, true), usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], extReason: '', breakUntil: 0, screen: s.screen === 'lock' || s.screen === 'break' ? 'home' : s.screen, ...(s.limitsNext ? { limits: s.limitsNext, limitsNext: null } : {}) }));
-    };
-    const t = setInterval(rollDay, 30000);
-    const onVis = () => document.visibilityState === 'visible' && rollDay();
+    const roll = () => rollDay(), t = setInterval(roll, 30000);
+    const onVis = () => document.visibilityState === 'visible' && roll();
     document.addEventListener('visibilitychange', onVis);
-    window.addEventListener('focus', rollDay);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('focus', rollDay); };
+    window.addEventListener('focus', roll);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('focus', roll); };
   }, []);
   React.useEffect(() => {
     if (!st.undo) return;
@@ -1572,13 +1573,19 @@ function Root() {
     if (sb) await sb.auth.signOut();
     setSession(null); setAccess(undefined);
   };
+  // From the "can't read the list" screen (also shown when offline): don't throw away changes that never reached the cloud.
+  const signOutAsk = () => {
+    let d = null; try { d = JSON.parse(localStorage.getItem(LS)); } catch (e) {}
+    if (d && d.dirty && !window.confirm("Some changes haven't reached the cloud yet. Sign out and lose them?")) return;
+    signOut();
+  };
   const waiting = txt => <Shell theme={theme}><div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'monospace', fontSize: 12, fontWeight: 800, letterSpacing: '0.1em', color: 'var(--text-muted)' }}>{txt}</div></Shell>;
   if (!cfgReady) return <NotConfigured theme={theme} />;
   if (session === undefined) return waiting('OPENING THE BOOTH\u2026');
   if (!session) return <LoginScreen sb={sb} theme={theme} />;
   if (access === undefined) return waiting('CHECKING THE LIST\u2026');
-  if (access && access.error) return <DeniedScreen email={session.user.email} error={access.error} onSignOut={signOut} theme={theme} />;
-  if (!access) return <DeniedScreen email={session.user.email} onSignOut={signOut} theme={theme} />;
+  if (access && access.error) return <DeniedScreen email={session.user.email} error={access.error} onSignOut={signOutAsk} theme={theme} />;
+  if (!access) return <DeniedScreen email={session.user.email} onSignOut={signOutAsk} theme={theme} />;
   return <App key={session.user.id} sb={sb} session={session} access={access} onSignOut={signOut} />;
 }
 createRoot(document.getElementById('root')).render(<Root/>);
