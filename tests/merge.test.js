@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { merge, same, stamp } from '../src/merge.js';
+import { merge, same, stamp , keepUnknown } from '../src/merge.js';
 const v = (vid, x = {}) => ({ id: 'i' + vid, vid, title: vid, ...x });
 const doc = (x = {}) => ({ queue: [], essentials: [], favs: [], watched: [], fresh: [], channels: [], playlists: [], freshHidden: [], apiKey: '', theme: 'plaza', freshOn: '', freshStats: null, limits: null, limitsNext: null, packs: [], packItems: [], packHidden: [], packTimes: [], packAuto: true, packPick: null, folderIcons: {}, history: {},
   usage: { date: 'd', usedSec: 0, videosWatched: 0, extraSec: 0, extensionUsed: false, breaksTaken: 0, intents: [], breakUntil: 0, freeShort: 0, freeVip: 0, freeRest: 0 }, ...x });
@@ -62,4 +62,15 @@ test('free video time adds up across devices, today and on past days', () => {
   const b = doc({ usage: use({ freeShort: 10, freeVip: 5 }), history: { p: { min: 1, vids: 1, breaks: 0, intents: [], freeShort: 60 } } });
   const m = merge(b, doc({ usage: use({ freeShort: 30, freeVip: 5 }), history: { p: { ...b.history.p, freeShort: 90 } } }), doc({ usage: use({ freeShort: 25, freeVip: 5, freeRest: 7 }), history: { p: { ...b.history.p, freeShort: 70 } } }), { today: 'd' });
   assert.equal(m.usage.freeShort, 45); assert.equal(m.usage.freeVip, 5); assert.equal(m.usage.freeRest, 7); assert.equal(m.history.p.freeShort, 100); assert.ok(!('freeVip' in m.history.p));
+});
+test('a pack deleted here while the other device saved into it comes back with only the new video', () => {
+  const P = { id: 'fit', name: 'Fit' }, it = vid => ({ pack: 'fit', vid }), b = doc({ packs: [P], packItems: [it('old')] });
+  const gone = doc(), added = doc({ packs: [P], packItems: [it('new'), it('old')] });
+  for (const m of [merge(b, gone, added), merge(b, added, gone)]) { assert.deepEqual(m.packs, [P]); assert.deepEqual(m.packItems, [it('new')]); }
+  assert.equal(merge(b, gone, b).packs.length, 0);
+});
+test('data from a newer version is kept when saving', () => {
+  const next = doc({ usage: use({ usedSec: 5 }) }), raw = { ...doc(), later: [1], usage: { ...use(), extra: 3 } }, k = keepUnknown(raw, next);
+  assert.deepEqual(k.later, [1]); assert.equal(k.usage.extra, 3); assert.equal(k.usage.usedSec, 5);
+  assert.equal(keepUnknown({ ...raw, usage: { ...raw.usage, date: 'x' } }, next).usage.extra, undefined); assert.equal(keepUnknown(null, next), next);
 });

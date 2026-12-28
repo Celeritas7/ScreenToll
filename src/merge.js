@@ -94,6 +94,9 @@ export function merge(base, mine, theirs, { myMods = {}, theirMods = {}, today =
   }
   out.usage = usage(b.usage || EMPTY, mine.usage || EMPTY, theirs.usage || EMPTY, !!base);
   out.history = history(base && b.history, mine.history, theirs.history, today);
+  // A pack deleted on one device while the other put something new in it: keep the pack, or that video could never be found again.
+  const gone = new Set(out.packItems.map(i => i.pack).filter(id => !out.packs.some(p => p.id === id)));
+  for (const id of gone) { const p = [...(theirs.packs || []), ...(mine.packs || [])].find(q => q.id === id); if (p) out.packs.push(p); }
   // Moved to VIP on one device: not also in the queue.
   const vip = new Set(out.essentials.map(LISTS.essentials));
   out.queue = out.queue.filter(v => !vip.has(LISTS.queue(v)));
@@ -106,6 +109,12 @@ export function merge(base, mine, theirs, { myMods = {}, theirMods = {}, today =
     out.queue = out.queue.filter(v => { const k = v.vid; return !v.auto || k === hold || wasB.has(k) || !((!inM.has(k) && doneM.has(k)) || (!inT.has(k) && doneT.has(k))); });
   }
   return out;
+}
+// What to save: the merged copy, plus anything in the cloud copy that this version doesn't know (a newer version put it there).
+export function keepUnknown(raw, next) {
+  if (!raw) return next;
+  const u = raw.usage && next.usage && raw.usage.date === next.usage.date ? { ...raw.usage, ...next.usage } : next.usage;
+  return { ...raw, ...next, usage: u };
 }
 export function mergeMods(a = {}, b = {}) { const out = { ...a }; for (const k in b) out[k] = Math.max(out[k] || 0, b[k]); return out; }
 
